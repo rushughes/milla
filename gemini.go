@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/alecthomas/chroma/v2/quick"
@@ -58,7 +57,7 @@ func DoGeminiRequest(
 		HTTPClient: httpProxyClient,
 	})
 	if err != nil {
-		return "", fmt.Errorf("Could not create a genai client.", err)
+		return "", fmt.Errorf("could not create a genai client: %w", err)
 	}
 
 	*geminiMemory = append(*geminiMemory, genai.NewContentFromText(prompt, "user"))
@@ -99,7 +98,7 @@ func DoGeminiRequest(
 		// },
 	})
 	if err != nil {
-		return "", fmt.Errorf("Gemini: Could not generate content", err)
+		return "", fmt.Errorf("gemini: could not generate content: %w", err)
 	}
 
 	return result.Text(), nil
@@ -155,30 +154,8 @@ func GeminiHandler(
 	geminiMemory *[]*genai.Content,
 ) {
 	irc.Handlers.AddBg(girc.PRIVMSG, func(client *girc.Client, event girc.Event) {
-		if !strings.HasPrefix(event.Last(), appConfig.IrcNick+": ") {
-			return
-		}
-
-		if appConfig.AdminOnly {
-			byAdmin := false
-
-			for _, admin := range appConfig.Admins {
-				if event.Source.Name == admin {
-					byAdmin = true
-				}
-			}
-
-			if !byAdmin {
-				return
-			}
-		}
-
-		prompt := strings.TrimPrefix(event.Last(), appConfig.IrcNick+": ")
-		log.Println(prompt)
-
-		if string(prompt[0]) == "/" {
-			runCommand(client, event, appConfig)
-
+		prompt, ok := chatTurn(appConfig, client, event)
+		if !ok {
 			return
 		}
 

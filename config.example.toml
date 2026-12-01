@@ -1,0 +1,29 @@
+# WDMA observer. Commands stay off. Secrets come from the environment:
+# LUNA_API_KEY and MILLA_SASL_PASS. This file does not contain them.
+
+[ircd.wdma]
+ircServer = "irc.fakedoor.store"
+ircPort = 7001
+useTLS = true
+skipTLSVerify = false
+requireSasl = true
+enableSasl = true
+ircNick = "milla"
+ircSaslUser = "milla"
+provider = "chatgpt"
+endpoint = "http://luna.vivabikini.com:9931/v1"
+model = "qwen3.5-9b"
+requestTimeout = 300
+commandsEnabled = false
+adminOnly = true
+admins = []
+allowedAccount = "idimmu@potato.com"
+vaultPath = "/var/lib/milla/vault"
+contextWindows = [8192, 32768, 65536, 98304]
+contextOverlap = 0.15
+contextReserve = 8192
+modelContext = 131072
+activeWindow = 8192
+ircChannels = [["#wdma"], ["#naschat"], ["#chill"]]
+plugins = []
+scrapeChannels = []

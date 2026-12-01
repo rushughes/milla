@@ -11,8 +11,6 @@ import (
 	"log"
 	"math/rand"
 	"net"
-	"net/http"
-	_ "net/http/pprof"
 	"net/url"
 	"os"
 	"os/signal"
@@ -337,6 +335,13 @@ func runCommand(
 	event girc.Event,
 	appConfig *TomlConfig,
 ) {
+	if appConfig == nil || !appConfig.CommandsEnabled {
+		return
+	}
+	if !accountAllowed(appConfig, event) {
+		return
+	}
+
 	cmd := strings.TrimPrefix(event.Last(), appConfig.IrcNick+": ")
 	cmd = strings.TrimSpace(cmd)
 	cmd = strings.TrimPrefix(cmd, "/")
@@ -815,6 +820,10 @@ func runIRC(appConfig TomlConfig) {
 		irc.Config.Name = appConfig.Name
 	}
 
+	if appConfig.RequireSasl && (!appConfig.EnableSasl || appConfig.IrcSaslUser == "" || appConfig.IrcSaslPass == "") {
+		log.Fatal("SASL is required and is not configured")
+	}
+
 	if appConfig.EnableSasl && appConfig.IrcSaslPass != "" && appConfig.IrcSaslUser != "" {
 		irc.Config.SASL = &girc.SASLPlain{
 			User: appConfig.IrcSaslUser,
@@ -875,53 +884,33 @@ func runIRC(appConfig TomlConfig) {
 		ORHandler(irc, &appConfig, &ORMemory)
 	}
 
-	go LoadAllPlugins(&appConfig, irc)
+	irc.CTCP.ClearAll()
 
-	go LoadAllEventPlugins(&appConfig, irc)
-
-	if appConfig.DatabaseAddress != "" {
-		context, cancel := context.WithTimeout(context.Background(), time.Duration(appConfig.RequestTimeout)*time.Second)
-		defer cancel()
-
-		go connectToDB(&appConfig, &context, irc)
+	if appConfig.VaultPath != "" {
+		vault, err := OpenVault(appConfig.VaultPath)
+		if err != nil {
+			LogErrorFatal(err)
+		}
+		registerObserver(irc, vault, func(channel string) bool {
+			return configuredChannel(&appConfig, channel)
+		})
 	}
 
-	if len(appConfig.ScrapeChannels) > 0 {
-		irc.Handlers.AddBg(girc.CONNECTED, func(_ *girc.Client, _ girc.Event) {
-			for _, channel := range appConfig.ScrapeChannels {
-				IrcJoin(irc, channel)
-			}
-		})
+	// Lua, SQL scrape, RSS, watchlists, and Postgres stay unloaded unless
+	// commands are explicitly enabled. Scrape stays unloaded even then:
+	// scrapeChannel interpolates channel text into SQL.
+	if appConfig.CommandsEnabled {
+		go LoadAllPlugins(&appConfig, irc)
+		go LoadAllEventPlugins(&appConfig, irc)
 
-		go scrapeChannel(irc, &appConfig)
-	}
+		if len(appConfig.WatchLists) > 0 {
+			populateWatchListWords(&appConfig)
+			go WatchListHandler(irc, appConfig)
+		}
 
-	if len(appConfig.WatchLists) > 0 {
-		irc.Handlers.AddBg(girc.CONNECTED, func(_ *girc.Client, _ girc.Event) {
-			for _, watchlist := range appConfig.WatchLists {
-				log.Print("joining ", watchlist.AlertChannel)
-				IrcJoin(irc, watchlist.AlertChannel)
-
-				for _, channel := range watchlist.WatchList {
-					IrcJoin(irc, channel)
-				}
-			}
-		})
-
-		populateWatchListWords(&appConfig)
-
-		go WatchListHandler(irc, appConfig)
-	}
-
-	if len(appConfig.Rss) > 0 {
-		irc.Handlers.AddBg(girc.CONNECTED, func(client *girc.Client, _ girc.Event) {
-			for _, rss := range appConfig.Rss {
-				log.Print("RSS: joining ", rss.Channel)
-				IrcJoin(irc, rss.Channel)
-			}
-		})
-
-		go runRSS(&appConfig, irc)
+		if len(appConfig.Rss) > 0 {
+			go runRSS(&appConfig, irc)
+		}
 	}
 
 	var dialer proxy.Dialer
@@ -968,15 +957,25 @@ func goroutines() interface{} {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "ingest-weechat", "review-vault", "context-test", "apply-knowledge", "enrich-vault", "index-celebrities":
+			os.Exit(runOffline(os.Args[1:]))
+		}
+	}
+
 	expvar.Publish("Goroutines", expvar.Func(goroutines))
 
 	quitChannel := make(chan os.Signal, 1)
 	signal.Notify(quitChannel, syscall.SIGINT, syscall.SIGTERM)
 
 	configPath := flag.String("config", "./config.toml", "path to the config file")
-	prof := flag.Bool("prof", false, "enable prof server")
+	prof := flag.Bool("prof", false, "ignored; the prof server is disabled")
 
 	flag.Parse()
+	if *prof {
+		log.Print("prof server is disabled")
+	}
 
 	data, err := os.ReadFile(*configPath)
 	if err != nil {
@@ -992,12 +991,14 @@ func main() {
 
 	for key, value := range config.Ircd {
 		AddSaneDefaults(&value)
+		if value.Apikey == "" {
+			value.Apikey = os.Getenv("LUNA_API_KEY")
+		}
+		if value.IrcSaslPass == "" {
+			value.IrcSaslPass = os.Getenv("MILLA_SASL_PASS")
+		}
 		value.IRCDName = key
 		config.Ircd[key] = value
-	}
-
-	for k, v := range config.Ircd {
-		log.Println(k, v)
 	}
 
 	for _, v := range config.Ircd {
@@ -1010,13 +1011,6 @@ func main() {
 
 	for k, v := range config.Ghost {
 		go RunGhost(v, k)
-	}
-
-	if *prof {
-		go func() {
-			err := http.ListenAndServe(":6060", nil)
-			log.Println(err)
-		}()
 	}
 
 	<-quitChannel

@@ -31,3 +31,7 @@ security.json
 term_com_certs.json
 Session.vim
 dive.log
+
+# Historic logs and the generated vault stay off the git remote.
+/data/
+/vault/

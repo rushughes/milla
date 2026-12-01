@@ -1,0 +1,47 @@
+[Unit]
+Description=Milla WDMA observer
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=milla
+Group=milla
+WorkingDirectory=/var/lib/milla
+EnvironmentFile=/etc/milla/env
+ExecStart=/usr/local/bin/milla -config /etc/milla/config.toml
+Restart=on-failure
+RestartSec=15
+StartLimitIntervalSec=300
+StartLimitBurst=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=milla
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectClock=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=512M
+TasksMax=64
+ReadWritePaths=/var/lib/milla
+
+[Install]
+WantedBy=multi-user.target

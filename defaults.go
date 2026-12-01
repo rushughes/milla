@@ -13,17 +13,7 @@ func AddSaneDefaults(config *TomlConfig) {
 		config.ChromaFormatter = "noop"
 	}
 
-	if config.DatabaseAddress == "" {
-		config.DatabaseAddress = "postgres"
-	}
-
-	if config.DatabaseUser == "" {
-		config.DatabaseUser = "milla"
-	}
-
-	if config.DatabaseName == "" {
-		config.DatabaseName = "milladb"
-	}
+	// Database defaults are intentionally unset. This fork does not open Postgres.
 
 	if config.Temperature == 0 {
 		config.Temperature = 0.5
@@ -135,5 +125,37 @@ func AddSaneDefaults(config *TomlConfig) {
 
 	if config.OllamaThink == "" {
 		config.OllamaThink = "false"
+	}
+
+	if config.AllowedAccount == "" {
+		config.AllowedAccount = "idimmu@potato.com"
+	}
+
+	if config.VaultPath == "" {
+		config.VaultPath = "vault"
+	}
+
+	if len(config.ContextWindows) == 0 {
+		config.ContextWindows = []int{8192, 32768, 65536, 98304}
+	}
+
+	if config.ContextOverlap == 0 {
+		config.ContextOverlap = 0.15
+	}
+
+	if config.ContextReserve == 0 {
+		config.ContextReserve = 8192
+	}
+
+	if config.ModelContext == 0 {
+		config.ModelContext = 131072
+	}
+
+	if config.ActiveWindow == 0 {
+		config.ActiveWindow = 8192
+	}
+
+	if config.Model == "" {
+		config.Model = "qwen3.5-9b"
 	}
 }

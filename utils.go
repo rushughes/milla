@@ -57,13 +57,9 @@ func SendToIRC(
 	message string,
 	chromaFormatter string,
 ) {
-	chunks := chunker(message, chromaFormatter)
+	chunks := sanitizeIRCReply(strings.Join(chunker(message, chromaFormatter), "\n"))
 
 	for _, chunk := range chunks {
-		if len(strings.TrimSpace(chunk)) == 0 {
-			continue
-		}
-
 		client.Cmd.Reply(event, chunk)
 	}
 }

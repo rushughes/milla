@@ -1,0 +1,123 @@
+{
+  "observations": [
+    {
+      "nick": "Belgarath",
+      "claim": "Said there are no Americans there.",
+      "confidence": "stated",
+      "evidence": "There are no Americans here",
+      "source": "logs/naschat/2026-11-24.md:76"
+    },
+    {
+      "nick": "Belgarath",
+      "claim": "Said the people there are UK residents only.",
+      "confidence": "stated",
+      "evidence": "Only UK residents",
+      "source": "logs/naschat/2026-11-24.md:77"
+    },
+    {
+      "nick": "Belgarath",
+      "claim": "Said a diversity programme is not his decision.",
+      "confidence": "high",
+      "evidence": "Not up to me is it",
+      "source": "logs/naschat/2026-11-24.md:79"
+    },
+    {
+      "nick": "Belgarath",
+      "claim": "jwnin described him as on the inside.",
+      "confidence": "medium",
+      "evidence": "you're on the inside now",
+      "source": "logs/naschat/2026-11-24.md:80"
+    },
+    {
+      "nick": "jwnin",
+      "claim": "Has a daughter, who was texting him Christmas gift ideas on 2026-11-24.",
+      "confidence": "stated",
+      "evidence": "the daughter is texting me xmas gift ideas",
+      "source": "logs/naschat/2026-11-24.md:82"
+    },
+    {
+      "nick": "jwnin",
+      "claim": "A new handbag is on his daughter's Christmas list.",
+      "confidence": "high",
+      "evidence": "well #4 is on the list for sure",
+      "source": "logs/naschat/2026-11-24.md:87"
+    },
+    {
+      "nick": "jwnin",
+      "claim": "The handbag she wants is a Longchamp.",
+      "confidence": "high",
+      "evidence": "apparently 'longchamp' is the in bag",
+      "source": "logs/naschat/2026-11-24.md:88"
+    },
+    {
+      "nick": "jwnin",
+      "claim": "His daughter's laptop is about two years old.",
+      "confidence": "stated",
+      "evidence": "laptop is fairly new, ~2 years",
+      "source": "logs/naschat/2026-11-24.md:89"
+    },
+    {
+      "nick": "jwnin",
+      "claim": "His daughter's phone may be three or more years old, and she has no complaints he knows of.",
+      "confidence": "stated",
+      "evidence": "phone may be a bit old, possibly 3+ now",
+      "source": "logs/naschat/2026-11-24.md:90"
+    },
+    {
+      "nick": "Belgarath",
+      "claim": "Has a daughter.",
+      "confidence": "stated",
+      "evidence": "if mine came to me with 'longchamp'",
+      "source": "logs/naschat/2026-11-24.md:92"
+    },
+    {
+      "nick": "Belgarath",
+      "claim": "He would refuse a Longchamp bag if his daughter asked for one.",
+      "confidence": "stated",
+      "evidence": "she'd get told to fuck off",
+      "source": "logs/naschat/2026-11-24.md:92"
+    },
+    {
+      "nick": "Belgarath",
+      "claim": "That daughter was 14 on 2026-11-24.",
+      "confidence": "stated",
+      "evidence": "she is only 14",
+      "source": "logs/naschat/2026-11-24.md:94"
+    },
+    {
+      "nick": "jwnin",
+      "claim": "His daughter is about four years older than Belgarath's 14-year-old, so around 18 as of 2026-11-24.",
+      "confidence": "medium",
+      "evidence": "i'll check back in four years mate",
+      "source": "logs/naschat/2026-11-24.md:95"
+    },
+    {
+      "nick": "Belgarath",
+      "claim": "Was seen updating a spreadsheet named gd.xlsx.",
+      "confidence": "stated",
+      "evidence": "updates gd.xlsx",
+      "source": "logs/naschat/2026-11-24.md:96"
+    },
+    {
+      "nick": "jwnin",
+      "claim": "He upgraded his daughter's laptop to macOS 27.latest.",
+      "confidence": "stated",
+      "evidence": "upgraded her laptop to osx 27.latest",
+      "source": "logs/naschat/2026-11-24.md:98"
+    },
+    {
+      "nick": "jwnin",
+      "claim": "She disliked last year's upgrade to macOS 26 and is not a fan of Liquid Glass.",
+      "confidence": "stated",
+      "evidence": "upgrade to 26 last year, not a fan of liquid glass",
+      "source": "logs/naschat/2026-11-24.md:100"
+    },
+    {
+      "nick": "Belgarath",
+      "claim": "His daughter's Mac is a 2012 iMac that no longer receives updates, and she has not asked for a new machine.",
+      "confidence": "stated",
+      "evidence": "2012 imac that doesn't receive updates anymore. She's not asked for a new machine",
+      "source": "logs/naschat/2026-11-24.md:103"
+    }
+  ]
+}

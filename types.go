@@ -133,6 +133,16 @@ type TomlConfig struct {
 	DbBackOffRandomizationFactor  float64                     `toml:"dbBackOffRandomizationFactor"`
 	DbBackOffMultiplier           float64                     `toml:"dbBackOffMultiplier"`
 	DbBackOffMaxInterval          int                         `toml:"dbBackOffMaxInterval"`
+	VaultPath                     string                      `toml:"vaultPath"`
+	AllowedAccount                string                      `toml:"allowedAccount"`
+	EndpointTokens                string                      `toml:"endpointTokens"`
+	ContextWindows                []int                       `toml:"contextWindows"`
+	ContextOverlap                float64                     `toml:"contextOverlap"`
+	ContextReserve                int                         `toml:"contextReserve"`
+	ModelContext                  int                         `toml:"modelContext"`
+	ActiveWindow                  int                         `toml:"activeWindow"`
+	CommandsEnabled               bool                        `toml:"commandsEnabled"`
+	RequireSasl                   bool                        `toml:"requireSasl"`
 	EnableSasl                    bool                        `toml:"enableSasl"`
 	SkipTLSVerify                 bool                        `toml:"skipTLSVerify"`
 	UseTLS                        bool                        `toml:"useTLS"`
