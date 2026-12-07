@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -154,7 +155,22 @@ func lunaComplete(ctx context.Context, cfg *TomlConfig, system, user string) (st
 	return lunaChat(ctx, cfg, system, user, 8192, true, false)
 }
 
+var errThinkingTruncated = errors.New("thinking truncated")
+
 func lunaChat(ctx context.Context, cfg *TomlConfig, system, user string, maxTokens int, jsonObject, trace bool) (string, error) {
+	text, err := lunaChatOnce(ctx, cfg, system, user, maxTokens, jsonObject, !jsonObject, trace)
+	if errors.Is(err, errThinkingTruncated) {
+		if trace {
+			log.Print("luna retry without thinking")
+		}
+
+		return lunaChatOnce(ctx, cfg, system, user, maxTokens, jsonObject, false, trace)
+	}
+
+	return text, err
+}
+
+func lunaChatOnce(ctx context.Context, cfg *TomlConfig, system, user string, maxTokens int, jsonObject, think, trace bool) (string, error) {
 	if maxTokens <= 0 {
 		maxTokens = 512
 	}
@@ -163,11 +179,11 @@ func lunaChat(ctx context.Context, cfg *TomlConfig, system, user string, maxToke
 	}
 
 	return withLunaLock(func() (string, error) {
-		return lunaChatLocked(ctx, cfg, system, user, maxTokens, jsonObject, trace)
+		return lunaChatLocked(ctx, cfg, system, user, maxTokens, jsonObject, think, trace)
 	})
 }
 
-func lunaChatLocked(ctx context.Context, cfg *TomlConfig, system, user string, maxTokens int, jsonObject, trace bool) (string, error) {
+func lunaChatLocked(ctx context.Context, cfg *TomlConfig, system, user string, maxTokens int, jsonObject, thinking, trace bool) (string, error) {
 	if cfg.Endpoint == "" || cfg.Model == "" {
 		return "", fmt.Errorf("luna endpoint and model are required")
 	}
@@ -177,10 +193,8 @@ func lunaChatLocked(ctx context.Context, cfg *TomlConfig, system, user string, m
 		log.Printf("luna user %s", logCap(user))
 	}
 	temperature := 0.0
-	thinking := false
-	if !jsonObject {
+	if thinking {
 		temperature = 0.6
-		thinking = true
 	}
 	request := map[string]any{
 		"model":       cfg.Model,
@@ -237,6 +251,7 @@ func lunaChatLocked(ctx context.Context, cfg *TomlConfig, system, user string, m
 	}
 	var decoded struct {
 		Choices []struct {
+			Finish  string `json:"finish_reason"`
 			Message struct {
 				Content   string `json:"content"`
 				Reasoning string `json:"reasoning_content"`
@@ -250,6 +265,9 @@ func lunaChatLocked(ctx context.Context, cfg *TomlConfig, system, user string, m
 		return "", fmt.Errorf("empty luna response")
 	}
 	content := stripThink(decoded.Choices[0].Message.Content)
+	if strings.TrimSpace(content) == "" && thinking && decoded.Choices[0].Finish == "length" {
+		return "", errThinkingTruncated
+	}
 	if strings.TrimSpace(content) == "" && !thinking {
 		content = stripThink(decoded.Choices[0].Message.Reasoning)
 	}

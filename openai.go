@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/alecthomas/chroma/v2/quick"
@@ -130,6 +132,7 @@ func ChatGPTHandler(
 	holder *atomicConfig,
 	vault *Vault,
 ) {
+	attn := newAttention()
 	irc.Handlers.AddBg(girc.PRIVMSG, func(client *girc.Client, event girc.Event) {
 		appConfig := holder.Load()
 		traceIncoming(appConfig, event)
@@ -142,44 +145,75 @@ func ChatGPTHandler(
 		if dispatchAdmin(holder, vault, client, event) {
 			return
 		}
-		prompt, ok := chatTurn(appConfig, client, event)
-		traceDecision(appConfig, event, ok)
+		_, ok := chatTurn(appConfig, client, event)
 		if !ok {
+			traceDecision(appConfig, event, false)
 			if (appConfig == nil || !appConfig.Verbose) && isPrivateQuery(event) && event.Source != nil {
 				log.Printf("ignored dm from %s host %q account %q", event.Source.Name, hostmask(event), accountFromEvent(event))
 			}
 
 			return
 		}
-		if vault == nil {
-			memory := []openai.ChatCompletionMessage{}
-			result := ChatGPTRequestProcessor(appConfig, client, event, &memory, prompt, appConfig.SystemPrompt)
-			if result != "" {
-				traceIRCOut(appConfig, result)
-				SendToIRC(client, event, result, appConfig.ChromaFormatter)
-			}
+		speaker := ""
+		if event.Source != nil {
+			speaker = event.Source.Name
+		}
+		nick := ""
+		if appConfig != nil {
+			nick = appConfig.IrcNick
+		}
+		effect := attn.offer(place, speaker, nick, event.Last(), isPrivateQuery(event))
+		if effect.idle() {
+			traceBranch(appConfig, "idle")
 
 			return
 		}
-		packed := packReply(vault.Root(), appConfig.DossierPath, prompt, place, channelNames(appConfig), time.Now())
-		web := ""
-		if senderAllowed(appConfig, event) {
-			web = gatherWeb(context.Background(), appConfig.BraveSearchKey, searchQuery(prompt, appConfig.IrcNick), SafeFetch, appConfig.Verbose)
+		if len(effect.burst) > 0 {
+			traceBranch(appConfig, fmt.Sprintf("attention nick=%s lines=%d", speaker, len(effect.burst)))
+			speak(holder, vault, client, event, place, burstQuestion(effect.burst))
 		}
-		packed = withWeb(packed, web)
-		system := replyPrompt(vault.Root(), appConfig.SystemPrompt)
-		result, err := lunaChat(context.Background(), appConfig, system, packed, 1024, false, appConfig.Verbose)
-		if err != nil {
-			log.Print(err)
-			traceIRCOut(appConfig, "I could not ask Luna.")
-			client.Cmd.Reply(event, "I could not ask Luna.")
+		if effect.immediate != "" {
+			traceBranch(appConfig, fmt.Sprintf("attention nick=%s lines=1", speaker))
+			speak(holder, vault, client, event, place, effect.immediate)
+		}
+	})
+}
 
+func speak(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.Event, place, prompt string) {
+	appConfig := holder.Load()
+	if appConfig == nil || strings.TrimSpace(prompt) == "" {
+		return
+	}
+	if vault == nil {
+		memory := []openai.ChatCompletionMessage{}
+		result := ChatGPTRequestProcessor(appConfig, client, event, &memory, prompt, appConfig.SystemPrompt)
+		if strings.TrimSpace(result) == "" {
 			return
 		}
 		traceIRCOut(appConfig, result)
-		SendToIRC(client, event, result, "noop")
-		if err := noteSpoken(vault, place, appConfig.IrcNick, result, time.Now()); err != nil {
-			log.Print(err)
-		}
-	})
+		SendToIRC(client, event, result, appConfig.ChromaFormatter)
+
+		return
+	}
+	packed := packReply(vault.Root(), appConfig.DossierPath, prompt, place, channelNames(appConfig), time.Now())
+	if senderAllowed(appConfig, event) {
+		packed = withWeb(packed, gatherWeb(context.Background(), appConfig.BraveSearchKey, searchQuery(prompt, appConfig.IrcNick), SafeFetch, appConfig.Verbose))
+	}
+	system := replyPrompt(vault.Root(), appConfig.SystemPrompt)
+	result, err := lunaChat(context.Background(), appConfig, system, packed, 1024, false, appConfig.Verbose)
+	if err != nil {
+		log.Print(err)
+		traceIRCOut(appConfig, "I could not ask Luna.")
+		client.Cmd.Reply(event, "I could not ask Luna.")
+
+		return
+	}
+	if strings.TrimSpace(result) == "" {
+		return
+	}
+	traceIRCOut(appConfig, result)
+	SendToIRC(client, event, result, "noop")
+	if err := noteSpoken(vault, place, appConfig.IrcNick, result, time.Now()); err != nil {
+		log.Print(err)
+	}
 }
