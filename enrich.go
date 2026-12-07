@@ -523,3 +523,128 @@ func backfillParsed(ctx context.Context, root string, opt enrichOptions, chat Ch
 
 	return nil
 }
+
+type dailyCursor struct {
+	Day       string   `json:"day"`
+	Files     []string `json:"files"`
+	FileIndex int      `json:"fileIndex"`
+	Line      int      `json:"line"`
+	Done      bool     `json:"done"`
+}
+
+func dailyPath(root string) string {
+	return filepath.Join(root, "luna-daily.json")
+}
+
+func readDaily(root string) (dailyCursor, error) {
+	raw, err := os.ReadFile(dailyPath(root))
+	if err != nil {
+		return dailyCursor{}, err
+	}
+	var cur dailyCursor
+	err = json.Unmarshal(raw, &cur)
+
+	return cur, err
+}
+
+func writeDaily(root string, cur dailyCursor) error {
+	raw, err := json.MarshalIndent(cur, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(dailyPath(root), append(raw, '\n'), 0o640)
+}
+
+func dailyFiles(root, day string) []string {
+	var files []string
+	for _, channel := range []string{"chill", "naschat", "wdma"} {
+		rel := "logs/" + channel + "/" + day + ".md"
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
+			files = append(files, rel)
+		}
+	}
+
+	return files
+}
+
+func enrichDaily(ctx context.Context, root, day string, opt enrichOptions, chat ChatFunc) error {
+	if opt.Backfill || opt.Only != "" {
+		return fmt.Errorf("daily cannot be combined with backfill or only")
+	}
+	if opt.Window <= 0 {
+		opt.Window = 32768
+	}
+	if opt.Overlap <= 0 || opt.Overlap >= 1 {
+		opt.Overlap = 0.15
+	}
+	files := dailyFiles(root, day)
+	cur, err := readDaily(root)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if cur.Day != day || (cur.Done && !sameFiles(cur.Files, files)) {
+		cur = dailyCursor{Day: day, Files: files}
+	}
+	cur.Files = files
+	if cur.Done {
+		log.Printf("daily %s already finished", day)
+
+		return nil
+	}
+	overlap := int(float64(opt.Window) * opt.Overlap)
+	if overlap < 0 || overlap >= opt.Window {
+		overlap = 0
+	}
+	windows := 0
+	for cur.FileIndex < len(cur.Files) {
+		rel := cur.Files[cur.FileIndex]
+		lines, err := readVaultLog(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			return err
+		}
+		spans, err := windowsFromCosts(lineCosts(lines, opt.Ratio), opt.Window, overlap)
+		if err != nil {
+			return err
+		}
+		for _, span := range spans {
+			if span.To <= cur.Line {
+				continue
+			}
+			kept, err := enrichSpan(ctx, root, rel, lines, span, chat)
+			if err != nil {
+				return err
+			}
+			cur.Line = span.To
+			if err := writeDaily(root, cur); err != nil {
+				return err
+			}
+			windows++
+			log.Printf("daily %s lines %d-%d kept %d", rel, span.From+1, span.To, kept)
+			if opt.MaxWindows > 0 && windows >= opt.MaxWindows {
+				return nil
+			}
+		}
+		cur.FileIndex++
+		cur.Line = 0
+		if err := writeDaily(root, cur); err != nil {
+			return err
+		}
+	}
+	cur.Done = true
+
+	return writeDaily(root, cur)
+}
+
+func sameFiles(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+
+	return true
+}

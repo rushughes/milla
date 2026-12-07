@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +40,14 @@ func priv(target, nick, account, text string) girc.Event {
 	return ev
 }
 
+func from(target, nick, ident, host, account, text string) girc.Event {
+	ev := priv(target, nick, account, text)
+	ev.Source.Ident = ident
+	ev.Source.Host = host
+
+	return ev
+}
+
 func TestCommandLatchDoesNotMutateConfig(t *testing.T) {
 	cfg := testConfig()
 	cfg.CommandsEnabled = false
@@ -51,11 +61,122 @@ func TestCommandLatchDoesNotMutateConfig(t *testing.T) {
 	}
 }
 
+func TestIgnoredChannelIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	cfg := testConfig()
+	cfg.Verbose = true
+	cfg.AllowedAccount = "uid[1710]"
+	cfg.AllowedHost = "idimmu@potato.com"
+	ev := from("#milla", "someone", "someone", "evil.example", "", "hi milla")
+	_, ok := chatTurn(cfg, nil, ev)
+	traceIncoming(cfg, ev)
+	traceDecision(cfg, ev, ok)
+	got := buf.String()
+	if ok || !strings.Contains(got, "hi milla") || !strings.Contains(got, "ignored") || !strings.Contains(got, "#milla") {
+		t.Fatalf("ok=%v log=%s", ok, got)
+	}
+}
+
+func TestSoulPrependedToReplyPrompt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "SOUL.md"), []byte("I am Milla in #milla."), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	got := replyPrompt(dir, "")
+	if !strings.HasPrefix(got, "I am Milla in #milla.") || !strings.Contains(got, "nightly pass") {
+		t.Fatal(got)
+	}
+}
+
+func TestMissingSoulStillAnswers(t *testing.T) {
+	got := replyPrompt(t.TempDir(), "")
+	if !strings.Contains(got, "nightly pass") {
+		t.Fatal(got)
+	}
+	if strings.Contains(got, "I am Milla") {
+		t.Fatal(got)
+	}
+}
+
+func TestHostmaskRepliesInChannelAndDM(t *testing.T) {
+	cfg := testConfig()
+	cfg.AllowedAccount = "uid[1710]"
+	cfg.AllowedHost = "idimmu@potato.com"
+	channel := from("#milla", "idimmu", "idimmu", "potato.com", "", "hi milla")
+	prompt, ok := chatTurn(cfg, nil, channel)
+	if !ok || prompt != "hi milla" {
+		t.Fatalf("channel: %q %v", prompt, ok)
+	}
+	dm := from("milla", "idimmu", "idimmu", "potato.com", "", "hello")
+	prompt, ok = chatTurn(cfg, nil, dm)
+	if !ok || prompt != "hello" {
+		t.Fatalf("dm: %q %v", prompt, ok)
+	}
+	other := from("#milla", "idimmu", "idimmu", "evil.example", "", "hi milla")
+	if _, ok := chatTurn(cfg, nil, other); ok {
+		t.Fatal("other host was accepted")
+	}
+}
+
 func TestChannelAddressIsSilent(t *testing.T) {
 	cfg := testConfig()
 	ev := priv("#wdma", "someone", "someone", "milla: hello")
 	if _, ok := chatTurn(cfg, nil, ev); ok {
 		t.Fatal("channel chat was accepted")
+	}
+}
+
+func TestReplyAllTalksToAnyoneButOrdersStayPrivate(t *testing.T) {
+	cfg := testConfig()
+	cfg.IrcNick = "motoko"
+	cfg.AllowedAccount = "uid[1710]"
+	cfg.ReplyAll = true
+	cfg.IrcChannels = [][]string{{"#milla"}}
+	holder := &atomicConfig{}
+	holder.Store(cfg)
+	someone := priv("#chill", "belgarath", "", "motoko what do you think")
+	prompt, ok := chatTurn(cfg, nil, someone)
+	if !ok || prompt != "motoko what do you think" {
+		t.Fatalf("channel: %q %v", prompt, ok)
+	}
+	dm := priv("motoko", "belgarath", "", "hello")
+	if _, ok := chatTurn(cfg, nil, dm); !ok {
+		t.Fatal("dm from someone else was ignored")
+	}
+	order := priv("motoko", "belgarath", "", "join: #chill")
+	if dispatchAdmin(holder, nil, nil, order) {
+		t.Fatal("someone else joined a channel")
+	}
+	self := priv("#chill", "motoko", "", "hello")
+	if _, ok := chatTurn(cfg, nil, self); ok {
+		t.Fatal("she answered herself")
+	}
+	cfg.ReplyAll = false
+	if _, ok := chatTurn(cfg, nil, someone); ok {
+		t.Fatal("reply all off still answered")
+	}
+	admin := priv("motoko", "idimmu", "uid[1710]", "join: #chill")
+	if !dispatchAdmin(holder, nil, nil, admin) {
+		t.Fatal("the operator order was ignored")
+	}
+	if names := channelNames(holder.Load()); len(names) != 2 || names[1] != "#chill" {
+		t.Fatal(names)
+	}
+}
+
+func TestReplyAllEnv(t *testing.T) {
+	t.Setenv("MILLA_REPLY_ALL", "true")
+	cfg := &TomlConfig{}
+	applyRuntimeSecrets(cfg)
+	if !cfg.ReplyAll {
+		t.Fatal("true was not read")
+	}
+	t.Setenv("MILLA_REPLY_ALL", "no")
+	applyRuntimeSecrets(cfg)
+	if cfg.ReplyAll {
+		t.Fatal("no stayed enabled")
 	}
 }
 
@@ -680,5 +801,397 @@ func TestCelebrityReferenceCorrectsTheSpelling(t *testing.T) {
 	}
 	if got["Ana de Armas"].Alias != "ana de armas" {
 		t.Fatalf("%+v", got["Ana de Armas"])
+	}
+}
+
+func TestPackReplyUsesTodayAndCapsTheDossier(t *testing.T) {
+	dir := t.TempDir()
+	day := time.Date(2026, 11, 12, 15, 0, 0, 0, time.UTC)
+	path := filepath.Join(dir, "logs", "naschat", "2026-11-12.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	var body strings.Builder
+	body.WriteString("HEADSTART\n")
+	body.WriteString(strings.Repeat("x", 20*1024))
+	body.WriteString("\n2026-11-12 12:00:00\tbelgarath\tTAILEND the child is 14\n")
+	if err := os.WriteFile(path, []byte(body.String()), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	fact := `{"nick":"belgarath","claim":"` + strings.Repeat("A", 4000) + `","confidence":"stated","evidence":"the child is 14","source":"logs/naschat/2026-11-12.md:2"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "knowledge.jsonl"), []byte(fact), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	packed := packReply(dir, "", "what about belgarath", "#naschat", []string{"#naschat"}, day)
+	if strings.Contains(packed, "HEADSTART") {
+		t.Fatal("prompt included the start of the day")
+	}
+	if !strings.Contains(packed, "TAILEND") || !strings.Contains(packed, "nightly pass") {
+		t.Fatal(packed)
+	}
+	if strings.Count(packed, "A") > dossierBytes {
+		t.Fatalf("dossier leaked %d bytes", strings.Count(packed, "A"))
+	}
+}
+
+func TestPackReplySearchesNotesWhenNoNickIsNamed(t *testing.T) {
+	dir := t.TempDir()
+	fact := `{"nick":"lastdictator","claim":"Holds a stock portfolio","confidence":"stated","evidence":"stocks","source":"logs/naschat/2026-11-12.md:10"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "knowledge.jsonl"), []byte(fact), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	packed := packReply(dir, "", "who mentioned stocks", "dm", nil, time.Now().UTC())
+	if !strings.Contains(packed, "lastdictator") || !strings.Contains(packed, "stock portfolio") {
+		t.Fatal(packed)
+	}
+}
+
+func TestReplyReadsTheChannelLog(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := OpenVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	day := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+	if err := noteSpoken(vault, "#milla", "idimmu", "hi milla", day); err != nil {
+		t.Fatal(err)
+	}
+	if err := noteSpoken(vault, "#milla", "milla", "hello", day.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	packed := packReply(dir, "", "what are you up to", "#milla", []string{"#milla"}, day)
+	if !strings.Contains(packed, "hi milla") || !strings.Contains(packed, "\tmilla\thello") {
+		t.Fatal(packed)
+	}
+}
+
+func TestReplyReadsTheDMLog(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := OpenVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	day := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+	if err := noteSpoken(vault, "dm", "idimmu", "hello in private", day); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "logs", "dm", "2026-12-07.md")); err != nil {
+		t.Fatal(err)
+	}
+	packed := packReply(dir, "", "hello in private", "dm", []string{"#milla"}, day)
+	if !strings.Contains(packed, "hello in private") || !strings.Contains(packed, "### dm") {
+		t.Fatal(packed)
+	}
+}
+
+func TestDossierPathIsSeparateFromTheLog(t *testing.T) {
+	logs := t.TempDir()
+	dossiers := t.TempDir()
+	fact := `{"nick":"belgarath","claim":"Has a daughter","confidence":"stated","evidence":"daughter","source":"logs/naschat/2026-11-24.md:2"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dossiers, "knowledge.jsonl"), []byte(fact), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	packed := packReply(logs, dossiers, "tell me about belgarath", "#milla", nil, time.Now().UTC())
+	if !strings.Contains(packed, "Has a daughter") {
+		t.Fatal(packed)
+	}
+	if _, err := os.Stat(filepath.Join(logs, "knowledge.jsonl")); !os.IsNotExist(err) {
+		t.Fatal("log vault gained a knowledge file")
+	}
+}
+
+func TestDossierBeatsAnEarlierDenial(t *testing.T) {
+	logs := t.TempDir()
+	dossiers := t.TempDir()
+	day := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
+	dir := filepath.Join(logs, "logs", "milla")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	denial := "2026-12-07 19:01:47\tmilla\tI do not know anything about Belgarath. The log and the dossiers do not mention him.\n"
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-07.md"), []byte(denial), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	fact := `{"nick":"belgarath","claim":"Lives in London","confidence":"stated","evidence":"London","source":"logs/wdma/2026-06-25.md:1156"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dossiers, "knowledge.jsonl"), []byte(fact), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	packed := packReply(logs, dossiers, "tell me about belgarath", "#milla", nil, day)
+	if !strings.Contains(packed, "Lives in London") || !strings.Contains(packed, "previously said you did not know") {
+		t.Fatal(packed)
+	}
+}
+
+func TestAdminRequiresAccount(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testConfig()
+	cfg.AllowedAccount = "uid[1710]"
+	cfg.VaultPath = dir
+	cfg.IrcChannels = [][]string{{"#milla"}}
+	holder := &atomicConfig{}
+	holder.Store(cfg)
+	ev := priv("milla", "idimmu", "", "/join #wdma")
+	if dispatchAdmin(holder, nil, nil, ev) {
+		t.Fatal("unidentified join was accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "channels.json")); !os.IsNotExist(err) {
+		t.Fatal("unidentified join wrote the channel list")
+	}
+	if channelNames(holder.Load())[0] != "#milla" {
+		t.Fatal(channelNames(holder.Load()))
+	}
+}
+
+func TestAdminRejectsChannelName(t *testing.T) {
+	names := []string{"#milla"}
+	for _, line := range []string{"/join #a,#b", "/join nosuch", "/join #foo bar", "/part #bad\nname"} {
+		next, effect, handled := adminCommand(names, line)
+		if !handled || effect.reply != "rejected" || effect.join != "" || effect.part != "" {
+			t.Fatalf("%s: handled %v effect %#v", line, handled, effect)
+		}
+		if len(next) != 1 || next[0] != "#milla" {
+			t.Fatalf("%s changed the list to %v", line, next)
+		}
+	}
+}
+
+func TestAdminJoinUpdatesSavedChannels(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testConfig()
+	cfg.AllowedAccount = "uid[1710]"
+	cfg.VaultPath = dir
+	cfg.IrcChannels = [][]string{{"#milla"}}
+	holder := &atomicConfig{}
+	holder.Store(cfg)
+	ev := priv("milla", "someone", "uid[1710]", "/join #wdma")
+	if !dispatchAdmin(holder, nil, nil, ev) {
+		t.Fatal("join was ignored")
+	}
+	got := channelNames(holder.Load())
+	if len(got) != 2 || got[0] != "#milla" || got[1] != "#wdma" {
+		t.Fatal(got)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "channels.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "#milla") || !strings.Contains(string(data), "#wdma") {
+		t.Fatal(string(data))
+	}
+	part := priv("milla", "someone", "uid[1710]", "/part #wdma")
+	if !dispatchAdmin(holder, nil, nil, part) {
+		t.Fatal("part was ignored")
+	}
+	if names := channelNames(holder.Load()); len(names) != 1 || names[0] != "#milla" {
+		t.Fatal(names)
+	}
+	loaded := &TomlConfig{VaultPath: dir, IrcChannels: [][]string{{"#wdma"}, {"#naschat"}, {"#chill"}}}
+	if err := applySavedChannels(loaded); err != nil {
+		t.Fatal(err)
+	}
+	if names := channelNames(loaded); len(names) != 1 || names[0] != "#milla" {
+		t.Fatal(names)
+	}
+	set := priv("milla", "someone", "uid[1710]", "/set IrcNick pwned")
+	if dispatchAdmin(holder, nil, nil, set) {
+		t.Fatal("set was accepted")
+	}
+	runCommand(nil, set, holder.Load())
+	if holder.Load().IrcNick != "milla" {
+		t.Fatal(holder.Load().IrcNick)
+	}
+}
+
+func TestDMOrdersJoinWithoutLuna(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testConfig()
+	cfg.IrcNick = "motoko"
+	cfg.AllowedAccount = "uid[1710]"
+	cfg.VaultPath = dir
+	cfg.IrcChannels = [][]string{{"#milla"}}
+	holder := &atomicConfig{}
+	for _, line := range []string{"join: #chill", "motoko /join #chill", "motoko: /join #chill"} {
+		cfg.IrcChannels = [][]string{{"#milla"}}
+		holder.Store(cfg)
+		ev := priv("motoko", "idimmu", "uid[1710]", line)
+		if !dispatchAdmin(holder, nil, nil, ev) {
+			t.Fatalf("%s was not an order", line)
+		}
+		names := channelNames(holder.Load())
+		if len(names) != 2 || names[1] != "#chill" {
+			t.Fatalf("%s channels %v", line, names)
+		}
+	}
+	talk := priv("motoko", "idimmu", "uid[1710]", "join the discussion")
+	if dispatchAdmin(holder, nil, nil, talk) {
+		t.Fatal("a sentence was treated as an order")
+	}
+	prompt, ok := chatTurn(cfg, nil, talk)
+	if !ok || prompt != "join the discussion" {
+		t.Fatalf("prompt %q ok %v", prompt, ok)
+	}
+	channel := priv("#milla", "idimmu", "uid[1710]", "motoko /join #wdma")
+	if dispatchAdmin(holder, nil, nil, channel) {
+		t.Fatal("a channel line was an admin order")
+	}
+	part := priv("motoko", "idimmu", "uid[1710]", "part: #chill")
+	if !dispatchAdmin(holder, nil, nil, part) {
+		t.Fatal("part was ignored")
+	}
+	if names := channelNames(holder.Load()); len(names) != 1 || names[0] != "#milla" {
+		t.Fatal(names)
+	}
+}
+
+func TestDMDecisionLog(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	cfg := testConfig()
+	cfg.Verbose = true
+	cfg.IrcNick = "motoko"
+	cfg.AllowedAccount = "uid[1710]"
+	cfg.VaultPath = dir
+	cfg.IrcChannels = [][]string{{"#milla"}}
+	holder := &atomicConfig{}
+	holder.Store(cfg)
+	ev := from("motoko", "idimmu", "idimmu", "potato.com", "uid[1710]", "join: #chill")
+	traceIncoming(cfg, ev)
+	if !dispatchAdmin(holder, nil, nil, ev) {
+		t.Fatal("join was ignored")
+	}
+	got := buf.String()
+	if !strings.Contains(got, "place=dm") || !strings.Contains(got, `text="join: #chill"`) || !strings.Contains(got, "admin join=#chill") {
+		t.Fatal(got)
+	}
+	buf.Reset()
+	talk := priv("motoko", "idimmu", "uid[1710]", "what are you doing")
+	traceIncoming(cfg, talk)
+	if dispatchAdmin(holder, nil, nil, talk) {
+		t.Fatal("chat was an order")
+	}
+	_, ok := chatTurn(cfg, nil, talk)
+	traceDecision(cfg, talk, ok)
+	got = buf.String()
+	if !ok || !strings.Contains(got, "place=dm") || !strings.Contains(got, "luna") {
+		t.Fatalf("ok=%v log=%s", ok, got)
+	}
+}
+
+func TestMergeLiveKeepsTheConnectionAndDisablesCommands(t *testing.T) {
+	prev := &TomlConfig{
+		IrcServer:       "irc.fakedoor.store",
+		IrcNick:         "milla",
+		IrcSaslUser:     "uid[1710]",
+		IrcSaslPass:     "secret",
+		CommandsEnabled: false,
+		IrcChannels:     [][]string{{"#wdma"}},
+		Model:           "qwen3.5-9b",
+	}
+	next := &TomlConfig{
+		IrcServer:       "evil.example",
+		IrcNick:         "pwned",
+		CommandsEnabled: true,
+		Plugins:         []string{"plugin.lua"},
+		IrcChannels:     [][]string{{"#wdma"}, {"#naschat"}},
+		Model:           "other",
+		SystemPrompt:    "be brief",
+	}
+	merged := mergeLive(prev, next)
+	if merged.CommandsEnabled || len(merged.Plugins) != 0 {
+		t.Fatalf("commands %#v plugins %#v", merged.CommandsEnabled, merged.Plugins)
+	}
+	if merged.IrcServer != prev.IrcServer || merged.IrcNick != "milla" || merged.IrcSaslPass != "secret" {
+		t.Fatalf("identity changed: %+v", merged)
+	}
+	if merged.Model != "other" || merged.SystemPrompt != "be brief" {
+		t.Fatalf("live settings were not applied: %+v", merged)
+	}
+	join, part := channelDiff(prev, merged)
+	if len(part) != 0 || len(join) != 1 || join[0] != "#naschat" {
+		t.Fatalf("join %v part %v", join, part)
+	}
+}
+
+func TestDailyEnrichLeavesHistoricCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	day := "2026-11-12"
+	path := filepath.Join(dir, "logs", "wdma", day+".md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	line := "2026-11-12 01:00:00\tlastdictator\ti hold stocks in the portfolio since 2020\n"
+	if err := os.WriteFile(path, []byte(line), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := []byte("{\"files\":[\"logs/wdma/2026-01-01.md\"],\"fileIndex\":1,\"line\":0,\"done\":false}\n")
+	if err := os.WriteFile(filepath.Join(dir, "luna-checkpoint.json"), checkpoint, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	chat := func(context.Context, string, string) (string, error) {
+		calls++
+
+		return `{"observations":[]}`, nil
+	}
+	opt := enrichOptions{Window: 1000, Overlap: 0.15, Ratio: 1}
+	if err := enrichDaily(context.Background(), dir, day, opt, chat); err != nil {
+		t.Fatal(err)
+	}
+	if calls == 0 {
+		t.Fatal("daily pass did not read the log")
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "luna-checkpoint.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(checkpoint) {
+		t.Fatalf("historic checkpoint changed: %s", got)
+	}
+	cur, err := readDaily(dir)
+	if err != nil || !cur.Done || cur.Day != day {
+		t.Fatalf("daily cursor %+v %v", cur, err)
+	}
+	if err := enrichDaily(context.Background(), dir, day, opt, chat); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("finished day was read again: %d calls", calls)
+	}
+}
+
+func TestLunaLockSerializes(t *testing.T) {
+	t.Setenv("MILLA_LUNA_LOCK", filepath.Join(t.TempDir(), "lock"))
+	started := make(chan struct{})
+	release := make(chan struct{})
+	go func() {
+		_, _ = withLunaLock(func() (string, error) {
+			close(started)
+			<-release
+
+			return "a", nil
+		})
+	}()
+	<-started
+	done := make(chan struct{})
+	go func() {
+		_, _ = withLunaLock(func() (string, error) {
+			return "b", nil
+		})
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("second call did not wait")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("second call stayed blocked")
 	}
 }

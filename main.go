@@ -769,11 +769,18 @@ func WatchListHandler(irc *girc.Client, appConfig TomlConfig) {
 }
 
 func runIRC(appConfig TomlConfig) {
+	appConfig.CommandsEnabled = false
+	appConfig.Plugins = nil
+	held := appConfig
+	if err := applySavedChannels(&held); err != nil {
+		log.Printf("channels: %v", err)
+	}
+	holder := &atomicConfig{}
+	holder.Store(&held)
+
 	var OllamaMemory []MemoryElement
 
 	var GeminiMemory []*genai.Content
-
-	var GPTMemory []openai.ChatCompletionMessage
 
 	var ORMemory []MemoryElement
 
@@ -842,8 +849,24 @@ func runIRC(appConfig TomlConfig) {
 		irc.Config.TLSConfig.Certificates = []tls.Certificate{cert}
 	}
 
-	irc.Handlers.AddBg(girc.CONNECTED, func(_ *girc.Client, _ girc.Event) {
-		for _, channel := range appConfig.IrcChannels {
+	var vault *Vault
+	if appConfig.VaultPath != "" {
+		opened, err := OpenVault(appConfig.VaultPath)
+		if err != nil {
+			LogErrorFatal(err)
+		}
+		vault = opened
+		if err := ensureSoul(vault.Root()); err != nil {
+			log.Printf("soul: %v", err)
+		}
+	}
+
+	irc.Handlers.AddBg(girc.CONNECTED, func(client *girc.Client, _ girc.Event) {
+		for _, channel := range holder.Load().IrcChannels {
+			if len(channel) == 0 || channel[0] == "" {
+				continue
+			}
+			log.Printf("nick %s joining %s", client.GetNick(), channel[0])
 			IrcJoin(irc, channel)
 		}
 	})
@@ -865,14 +888,7 @@ func runIRC(appConfig TomlConfig) {
 
 		GeminiHandler(irc, &appConfig, &GeminiMemory)
 	case "chatgpt":
-		for _, context := range appConfig.Context {
-			GPTMemory = append(GPTMemory, openai.ChatCompletionMessage{
-				Role:    openai.ChatMessageRoleAssistant,
-				Content: context,
-			})
-		}
-
-		ChatGPTHandler(irc, &appConfig, &GPTMemory)
+		ChatGPTHandler(irc, holder, vault)
 	case "openrouter":
 		for _, context := range appConfig.Context {
 			ORMemory = append(ORMemory, MemoryElement{
@@ -886,18 +902,14 @@ func runIRC(appConfig TomlConfig) {
 
 	irc.CTCP.ClearAll()
 
-	if appConfig.VaultPath != "" {
-		vault, err := OpenVault(appConfig.VaultPath)
-		if err != nil {
-			LogErrorFatal(err)
+	liveReloads.Store(appConfig.IRCDName, func() {
+		if err := reloadIRC(configPathLive, holder, irc); err != nil {
+			log.Print(err)
 		}
-		registerObserver(irc, vault, func(channel string) bool {
-			return configuredChannel(&appConfig, channel)
-		})
-	}
+	})
 
-	// Lua, SQL scrape, RSS, watchlists, and Postgres stay unloaded unless
-	// commands are explicitly enabled. Scrape stays unloaded even then:
+	// Lua, SQL scrape, RSS, watchlists, and Postgres stay unloaded.
+	// CommandsEnabled is forced off above. Scrape stays unloaded because
 	// scrapeChannel interpolates channel text into SQL.
 	if appConfig.CommandsEnabled {
 		go LoadAllPlugins(&appConfig, irc)
@@ -968,11 +980,23 @@ func main() {
 
 	quitChannel := make(chan os.Signal, 1)
 	signal.Notify(quitChannel, syscall.SIGINT, syscall.SIGTERM)
+	hupChannel := make(chan os.Signal, 1)
+	signal.Notify(hupChannel, syscall.SIGHUP)
+	go func() {
+		for range hupChannel {
+			liveReloads.Range(func(_, value any) bool {
+				value.(func())()
+
+				return true
+			})
+		}
+	}()
 
 	configPath := flag.String("config", "./config.toml", "path to the config file")
 	prof := flag.Bool("prof", false, "ignored; the prof server is disabled")
 
 	flag.Parse()
+	configPathLive = *configPath
 	if *prof {
 		log.Print("prof server is disabled")
 	}
@@ -991,12 +1015,7 @@ func main() {
 
 	for key, value := range config.Ircd {
 		AddSaneDefaults(&value)
-		if value.Apikey == "" {
-			value.Apikey = os.Getenv("LUNA_API_KEY")
-		}
-		if value.IrcSaslPass == "" {
-			value.IrcSaslPass = os.Getenv("MILLA_SASL_PASS")
-		}
+		applyRuntimeSecrets(&value)
 		value.IRCDName = key
 		config.Ircd[key] = value
 	}

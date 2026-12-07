@@ -33,6 +33,14 @@ func isPrivateQuery(event girc.Event) bool {
 	}
 }
 
+func hostmask(event girc.Event) string {
+	if event.Source == nil || event.Source.Ident == "" || event.Source.Host == "" {
+		return ""
+	}
+
+	return event.Source.Ident + "@" + event.Source.Host
+}
+
 func accountAllowed(appConfig *TomlConfig, event girc.Event) bool {
 	if appConfig == nil || appConfig.AllowedAccount == "" {
 		return false
@@ -41,20 +49,43 @@ func accountAllowed(appConfig *TomlConfig, event girc.Event) bool {
 	return accountFromEvent(event) == appConfig.AllowedAccount
 }
 
+func senderAllowed(appConfig *TomlConfig, event girc.Event) bool {
+	if accountAllowed(appConfig, event) {
+		return true
+	}
+	if appConfig == nil || appConfig.AllowedHost == "" {
+		return false
+	}
+
+	return hostmask(event) == appConfig.AllowedHost
+}
+
 func dmReplyAllowed(appConfig *TomlConfig, event girc.Event) bool {
-	return isPrivateQuery(event) && accountAllowed(appConfig, event)
+	return isPrivateQuery(event) && senderAllowed(appConfig, event)
+}
+
+func conversational(appConfig *TomlConfig, event girc.Event) bool {
+	if appConfig == nil || event.Source == nil || event.Source.Name == "" {
+		return false
+	}
+	if strings.EqualFold(event.Source.Name, appConfig.IrcNick) {
+		return false
+	}
+	if senderAllowed(appConfig, event) {
+		return true
+	}
+
+	return appConfig.ReplyAll
 }
 
 func chatTurn(appConfig *TomlConfig, client *girc.Client, event girc.Event) (string, bool) {
-	text := event.Last()
-	addressed := strings.HasPrefix(text, appConfig.IrcNick+": ")
-	if !addressed && !isPrivateQuery(event) {
+	if !conversational(appConfig, event) {
 		return "", false
 	}
 
-	prompt := text
-	if addressed {
-		prompt = strings.TrimPrefix(text, appConfig.IrcNick+": ")
+	prompt := event.Last()
+	if strings.HasPrefix(prompt, appConfig.IrcNick+": ") {
+		prompt = strings.TrimPrefix(prompt, appConfig.IrcNick+": ")
 	}
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
@@ -64,10 +95,6 @@ func chatTurn(appConfig *TomlConfig, client *girc.Client, event girc.Event) (str
 	if strings.HasPrefix(prompt, "/") {
 		runCommand(client, event, appConfig)
 
-		return "", false
-	}
-
-	if !dmReplyAllowed(appConfig, event) {
 		return "", false
 	}
 

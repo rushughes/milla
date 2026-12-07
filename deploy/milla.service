@@ -2,6 +2,8 @@
 Description=Milla WDMA observer
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -10,10 +12,9 @@ Group=milla
 WorkingDirectory=/var/lib/milla
 EnvironmentFile=/etc/milla/env
 ExecStart=/usr/local/bin/milla -config /etc/milla/config.toml
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=15
-StartLimitIntervalSec=300
-StartLimitBurst=5
 TimeoutStopSec=30
 KillSignal=SIGTERM
 StandardOutput=journal
@@ -41,7 +42,8 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 MemoryMax=512M
 TasksMax=64
-ReadWritePaths=/var/lib/milla
+ReadWritePaths=/var/lib/milla/vault /var/lock/milla-luna.lock
+BindReadOnlyPaths=/home/rus/milla-enrich/vault:/var/lib/milla/dossiers
 
 [Install]
 WantedBy=multi-user.target

@@ -127,18 +127,59 @@ func ChatGPTRequestProcessor(
 
 func ChatGPTHandler(
 	irc *girc.Client,
-	appConfig *TomlConfig,
-	gptMemory *[]openai.ChatCompletionMessage,
+	holder *atomicConfig,
+	vault *Vault,
 ) {
 	irc.Handlers.AddBg(girc.PRIVMSG, func(client *girc.Client, event girc.Event) {
-		prompt, ok := chatTurn(appConfig, client, event)
-		if !ok {
+		appConfig := holder.Load()
+		traceIncoming(appConfig, event)
+		place := logPlace(event)
+		if vault != nil && event.Source != nil {
+			if err := noteSpoken(vault, place, event.Source.Name, event.Last(), time.Now()); err != nil {
+				log.Print(err)
+			}
+		}
+		if dispatchAdmin(holder, vault, client, event) {
 			return
 		}
+		prompt, ok := chatTurn(appConfig, client, event)
+		traceDecision(appConfig, event, ok)
+		if !ok {
+			if (appConfig == nil || !appConfig.Verbose) && isPrivateQuery(event) && event.Source != nil {
+				log.Printf("ignored dm from %s host %q account %q", event.Source.Name, hostmask(event), accountFromEvent(event))
+			}
 
-		result := ChatGPTRequestProcessor(appConfig, client, event, gptMemory, prompt, appConfig.SystemPrompt)
-		if result != "" {
-			SendToIRC(client, event, result, appConfig.ChromaFormatter)
+			return
+		}
+		if vault == nil {
+			memory := []openai.ChatCompletionMessage{}
+			result := ChatGPTRequestProcessor(appConfig, client, event, &memory, prompt, appConfig.SystemPrompt)
+			if result != "" {
+				traceIRCOut(appConfig, result)
+				SendToIRC(client, event, result, appConfig.ChromaFormatter)
+			}
+
+			return
+		}
+		packed := packReply(vault.Root(), appConfig.DossierPath, prompt, place, channelNames(appConfig), time.Now())
+		web := ""
+		if senderAllowed(appConfig, event) {
+			web = gatherWeb(context.Background(), appConfig.BraveSearchKey, searchQuery(prompt, appConfig.IrcNick), SafeFetch, appConfig.Verbose)
+		}
+		packed = withWeb(packed, web)
+		system := replyPrompt(vault.Root(), appConfig.SystemPrompt)
+		result, err := lunaChat(context.Background(), appConfig, system, packed, 1024, false, appConfig.Verbose)
+		if err != nil {
+			log.Print(err)
+			traceIRCOut(appConfig, "I could not ask Luna.")
+			client.Cmd.Reply(event, "I could not ask Luna.")
+
+			return
+		}
+		traceIRCOut(appConfig, result)
+		SendToIRC(client, event, result, "noop")
+		if err := noteSpoken(vault, place, appConfig.IrcNick, result, time.Now()); err != nil {
+			log.Print(err)
 		}
 	})
 }

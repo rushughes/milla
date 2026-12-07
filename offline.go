@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type stringList []string
@@ -165,6 +166,8 @@ func enrichCommand(args []string) int {
 	maxWindows := fs.Int("max-windows", 0, "stop after this many windows; 0 runs until done")
 	only := fs.String("only", "", "enrich this one vault log and do not move the checkpoint")
 	backfill := fs.Bool("backfill", false, "reread logs the checkpoint already passed, then continue")
+	daily := fs.Bool("daily", false, "enrich one UTC day's files without moving the historic checkpoint")
+	day := fs.String("day", "", "UTC day for -daily, default yesterday")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -181,9 +184,19 @@ func enrichCommand(args []string) int {
 		opt.Ratio = float64(n) / float64(len(sample))
 		log.Printf("token ratio %.4f tokens/byte", opt.Ratio)
 	}
-	err := enrichVault(context.Background(), *vault, opt, func(ctx context.Context, system, user string) (string, error) {
+	chat := func(ctx context.Context, system, user string) (string, error) {
 		return lunaComplete(ctx, cfg, system, user)
-	})
+	}
+	var err error
+	if *daily {
+		when := *day
+		if when == "" {
+			when = time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+		}
+		err = enrichDaily(context.Background(), *vault, when, opt, chat)
+	} else {
+		err = enrichVault(context.Background(), *vault, opt, chat)
+	}
 	if err != nil {
 		log.Print(err)
 		return 1

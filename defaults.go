@@ -2,7 +2,7 @@ package main
 
 func AddSaneDefaults(config *TomlConfig) {
 	if config.IrcNick == "" {
-		config.IrcNick = "milla"
+		config.IrcNick = "motoko"
 	}
 
 	if config.ChromaStyle == "" {
@@ -128,7 +128,11 @@ func AddSaneDefaults(config *TomlConfig) {
 	}
 
 	if config.AllowedAccount == "" {
-		config.AllowedAccount = "idimmu@potato.com"
+		config.AllowedAccount = "uid[1710]"
+	}
+
+	if config.AllowedHost == "" {
+		config.AllowedHost = "idimmu@potato.com"
 	}
 
 	if config.VaultPath == "" {

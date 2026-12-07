@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -150,24 +151,53 @@ func applyObservations(root string, kept []observation) error {
 }
 
 func lunaComplete(ctx context.Context, cfg *TomlConfig, system, user string) (string, error) {
+	return lunaChat(ctx, cfg, system, user, 8192, true, false)
+}
+
+func lunaChat(ctx context.Context, cfg *TomlConfig, system, user string, maxTokens int, jsonObject, trace bool) (string, error) {
+	if maxTokens <= 0 {
+		maxTokens = 512
+	}
+	if trace {
+		log.Print("luna wait")
+	}
+
+	return withLunaLock(func() (string, error) {
+		return lunaChatLocked(ctx, cfg, system, user, maxTokens, jsonObject, trace)
+	})
+}
+
+func lunaChatLocked(ctx context.Context, cfg *TomlConfig, system, user string, maxTokens int, jsonObject, trace bool) (string, error) {
 	if cfg.Endpoint == "" || cfg.Model == "" {
 		return "", fmt.Errorf("luna endpoint and model are required")
 	}
-	payload, err := json.Marshal(map[string]any{
+	if trace {
+		log.Printf("luna request system=%d user=%d", len(system), len(user))
+		log.Printf("luna system %s", logCap(system))
+		log.Printf("luna user %s", logCap(user))
+	}
+	temperature := 0.0
+	thinking := false
+	if !jsonObject {
+		temperature = 0.6
+		thinking = true
+	}
+	request := map[string]any{
 		"model":       cfg.Model,
-		"temperature": 0,
-		"max_tokens":  8192,
-		"response_format": map[string]string{
-			"type": "json_object",
-		},
+		"temperature": temperature,
+		"max_tokens":  maxTokens,
 		"chat_template_kwargs": map[string]any{
-			"enable_thinking": false,
+			"enable_thinking": thinking,
 		},
 		"messages": []map[string]string{
 			{"role": "system", "content": system},
 			{"role": "user", "content": user},
 		},
-	})
+	}
+	if jsonObject {
+		request["response_format"] = map[string]string{"type": "json_object"}
+	}
+	payload, err := json.Marshal(request)
 	if err != nil {
 		return "", err
 	}
@@ -180,14 +210,22 @@ func lunaComplete(ctx context.Context, cfg *TomlConfig, system, user string) (st
 		req.Header.Set("Authorization", "Bearer "+cfg.Apikey)
 	}
 	client := &http.Client{Timeout: 10 * time.Minute}
+	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
+		if trace {
+			log.Printf("luna response error after %s: %v", time.Since(started).Round(time.Millisecond), err)
+		}
+
 		return "", err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return "", err
+	}
+	if trace {
+		log.Printf("luna response status=%d %s body=%s", resp.StatusCode, time.Since(started).Round(time.Millisecond), logCap(string(body)))
 	}
 	if resp.StatusCode >= 300 {
 		snippet := string(body)
@@ -212,7 +250,7 @@ func lunaComplete(ctx context.Context, cfg *TomlConfig, system, user string) (st
 		return "", fmt.Errorf("empty luna response")
 	}
 	content := stripThink(decoded.Choices[0].Message.Content)
-	if strings.TrimSpace(content) == "" {
+	if strings.TrimSpace(content) == "" && !thinking {
 		content = stripThink(decoded.Choices[0].Message.Reasoning)
 	}
 

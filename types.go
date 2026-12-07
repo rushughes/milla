@@ -76,6 +76,7 @@ type TomlConfig struct {
 	ChromaFormatter               string                   `toml:"chromaFormatter"`
 	Provider                      string                   `toml:"provider"`
 	Apikey                        string                   `toml:"apikey"`
+	BraveSearchKey                string                   `toml:"-"`
 	ClientCertPath                string                   `toml:"clientCertPath"`
 	ServerPass                    string                   `toml:"serverPass"`
 	Bind                          string                   `toml:"bind"`
@@ -134,7 +135,9 @@ type TomlConfig struct {
 	DbBackOffMultiplier           float64                     `toml:"dbBackOffMultiplier"`
 	DbBackOffMaxInterval          int                         `toml:"dbBackOffMaxInterval"`
 	VaultPath                     string                      `toml:"vaultPath"`
+	DossierPath                   string                      `toml:"dossierPath"`
 	AllowedAccount                string                      `toml:"allowedAccount"`
+	AllowedHost                   string                      `toml:"allowedHost"`
 	EndpointTokens                string                      `toml:"endpointTokens"`
 	ContextWindows                []int                       `toml:"contextWindows"`
 	ContextOverlap                float64                     `toml:"contextOverlap"`
@@ -142,6 +145,8 @@ type TomlConfig struct {
 	ModelContext                  int                         `toml:"modelContext"`
 	ActiveWindow                  int                         `toml:"activeWindow"`
 	CommandsEnabled               bool                        `toml:"commandsEnabled"`
+	Verbose                       bool                        `toml:"verbose"`
+	ReplyAll                      bool                        `toml:"-"`
 	RequireSasl                   bool                        `toml:"requireSasl"`
 	EnableSasl                    bool                        `toml:"enableSasl"`
 	SkipTLSVerify                 bool                        `toml:"skipTLSVerify"`

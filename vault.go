@@ -71,6 +71,10 @@ func OpenVault(root string) (*Vault, error) {
 	}, nil
 }
 
+func (v *Vault) Root() string {
+	return v.root
+}
+
 func (v *Vault) Close() error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -173,6 +177,11 @@ func (v *Vault) record(channel string, line weechatLine) error {
 	citation := fmt.Sprintf("logs/%s/%s.md:%d", channelSlug(channel), day, v.rawLines[key])
 	if _, err := w.WriteString(line.Raw + "\n"); err != nil {
 		return err
+	}
+	if !v.batch {
+		if err := w.Flush(); err != nil {
+			return err
+		}
 	}
 
 	if line.Nick == "" {
