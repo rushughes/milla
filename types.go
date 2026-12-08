@@ -136,6 +136,11 @@ type TomlConfig struct {
 	DbBackOffMaxInterval          int                         `toml:"dbBackOffMaxInterval"`
 	VaultPath                     string                      `toml:"vaultPath"`
 	DossierPath                   string                      `toml:"dossierPath"`
+	IdlerpgChannel                string                      `toml:"idlerpgChannel"`
+	IdlerpgBot                    string                      `toml:"idlerpgBot"`
+	IdlerpgUser                   string                      `toml:"idlerpgUser"`
+	IdlerpgPass                   string                      `toml:"idlerpgPass"`
+	IdlerpgClass                  string                      `toml:"idlerpgClass"`
 	AllowedAccount                string                      `toml:"allowedAccount"`
 	AllowedHost                   string                      `toml:"allowedHost"`
 	EndpointTokens                string                      `toml:"endpointTokens"`

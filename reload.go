@@ -25,6 +25,12 @@ func applyRuntimeSecrets(value *TomlConfig) {
 	if value.IrcSaslPass == "" {
 		value.IrcSaslPass = os.Getenv("MILLA_SASL_PASS")
 	}
+	if value.IdlerpgPass == "" {
+		value.IdlerpgPass = os.Getenv("MILLA_IDLERPG_PASS")
+	}
+	if value.IdlerpgClass == "" {
+		value.IdlerpgClass = os.Getenv("MILLA_IDLERPG_CLASS")
+	}
 	if value.BraveSearchKey == "" {
 		value.BraveSearchKey = os.Getenv("BRAVE_SEARCH_API_KEY")
 	}
@@ -87,6 +93,12 @@ func mergeLive(prev, next *TomlConfig) *TomlConfig {
 	out.IrcNick = prev.IrcNick
 	out.IrcSaslUser = prev.IrcSaslUser
 	out.IrcSaslPass = prev.IrcSaslPass
+	if out.IdlerpgPass == "" {
+		out.IdlerpgPass = prev.IdlerpgPass
+	}
+	if out.IdlerpgClass == "" {
+		out.IdlerpgClass = prev.IdlerpgClass
+	}
 	out.UseTLS = prev.UseTLS
 	out.RequireSasl = prev.RequireSasl
 	out.EnableSasl = prev.EnableSasl

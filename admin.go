@@ -21,6 +21,7 @@ type adminEffect struct {
 	part  string
 	verb  string
 	asked string
+	text  string
 }
 
 func channelsFromNames(names []string) [][]string {
@@ -71,7 +72,7 @@ func commandWord(field string) (string, bool) {
 	return strings.ToLower(word), explicit
 }
 
-const helpReply = "commands: join, part, channels, help, shutdown"
+const helpReply = "commands: join, part, channels, help, shutdown, msg"
 
 var exitProcess = os.Exit
 
@@ -85,6 +86,8 @@ func adminBranch(effect adminEffect) string {
 		return "admin help"
 	case "shutdown":
 		return "admin shutdown"
+	case "msg":
+		return "admin msg=" + effect.asked
 	case "rejected":
 		return "admin rejected"
 	default:
@@ -154,9 +157,57 @@ func adminCommand(names []string, line string) ([]string, adminEffect, bool) {
 		}
 
 		return next, effect, true
+	case "msg":
+		target, body, ok := msgCommand(line)
+		if !ok || !validMsgTarget(target) || !validMsgText(body) {
+			if explicit {
+				return next, adminEffect{reply: "rejected", verb: "rejected"}, true
+			}
+
+			return next, adminEffect{}, false
+		}
+
+		return next, adminEffect{reply: "sent", verb: "msg", asked: target, text: body}, true
 	default:
 		return next, adminEffect{}, false
 	}
+}
+
+func msgCommand(line string) (string, string, bool) {
+	fields := strings.Fields(line)
+	if len(fields) < 3 || strings.ContainsAny(line, "\r\n\x00\x01") {
+		return "", "", false
+	}
+	word, _ := commandWord(fields[0])
+	if word != "msg" {
+		return "", "", false
+	}
+
+	return fields[1], strings.Join(fields[2:], " "), true
+}
+
+func validMsgTarget(name string) bool {
+	if validChannel(name) {
+		return true
+	}
+	if name == "" || len(name) > 32 || name[0] == '#' {
+		return false
+	}
+	for _, r := range name {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(",:\x01", r) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func validMsgText(text string) bool {
+	if text == "" || len(text) > maxIRCBytes {
+		return false
+	}
+
+	return !strings.ContainsAny(text, "\r\n\x00\x01")
 }
 
 func stripNickPrefix(nick, text string) string {
@@ -264,8 +315,11 @@ func dispatchAdmin(holder *atomicConfig, vault *Vault, client *girc.Client, even
 	if !handled {
 		return false
 	}
-	if effect.verb == "rejected" || effect.verb == "help" || effect.verb == "shutdown" {
+	if effect.verb == "rejected" || effect.verb == "help" || effect.verb == "shutdown" || effect.verb == "msg" {
 		infof("%s", adminBranch(effect))
+		if effect.verb == "msg" && client != nil && client.IsConnected() {
+			client.Cmd.Message(effect.asked, effect.text)
+		}
 		replyAdmin(client, event, effect.reply)
 		if effect.verb == "shutdown" {
 			finishShutdown(client, vault)

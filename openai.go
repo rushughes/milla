@@ -134,6 +134,14 @@ func ChatGPTHandler(
 	attn := newAttention()
 	irc.Handlers.AddBg(girc.PRIVMSG, func(client *girc.Client, event girc.Event) {
 		appConfig := holder.Load()
+		if quietGame(appConfig, event) {
+			return
+		}
+		if redactOperatorMsg(appConfig, event) {
+			dispatchAdmin(holder, vault, client, event)
+
+			return
+		}
 		traceIncoming(appConfig, event)
 		place := logPlace(event)
 		if vault != nil && event.Source != nil {

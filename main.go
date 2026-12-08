@@ -873,6 +873,13 @@ func runIRC(appConfig TomlConfig) {
 		}
 	})
 
+	irc.Handlers.AddBg(girc.JOIN, func(client *girc.Client, event girc.Event) {
+		if event.Source == nil || !strings.EqualFold(event.Source.Name, client.GetNick()) || len(event.Params) == 0 {
+			return
+		}
+		scheduleIdleLogin(client, holder.Load(), event.Params[0])
+	})
+
 	switch appConfig.Provider {
 	case "ollama":
 		for _, context := range appConfig.Context {

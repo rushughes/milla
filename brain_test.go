@@ -1047,6 +1047,113 @@ func TestAdminRejectsChannelName(t *testing.T) {
 	}
 }
 
+func TestOperatorMsgSendsWithoutKeepingTheBody(t *testing.T) {
+	cfg := testConfig()
+	cfg.IrcNick = "motoko"
+	cfg.AllowedAccount = "uid[1710]"
+	cfg.VaultPath = t.TempDir()
+	line := "msg idlebot REGISTER Motoko s3cret Rogue"
+	next, effect, handled := adminCommand([]string{"#milla"}, line)
+	if !handled || effect.reply != "sent" || effect.asked != "idlebot" || effect.text != "REGISTER Motoko s3cret Rogue" {
+		t.Fatalf("%#v handled %v", effect, handled)
+	}
+	if strings.Contains(effect.reply, "s3cret") || len(next) != 1 || next[0] != "#milla" {
+		t.Fatalf("reply %q channels %v", effect.reply, next)
+	}
+	for _, bad := range []string{"/msg #a,#b hello", "/msg idlebot", "/msg #idlerpg hello\nthere"} {
+		_, got, ok := adminCommand([]string{"#milla"}, bad)
+		if !ok || got.reply != "rejected" || got.text != "" {
+			t.Fatalf("%s %#v handled %v", bad, got, ok)
+		}
+	}
+	if _, _, ok := adminCommand([]string{"#milla"}, "msg idlebot"); ok {
+		t.Fatal("a msg with no text was a command")
+	}
+
+	holder := &atomicConfig{}
+	holder.Store(cfg)
+	stranger := priv("motoko", "slk", "", line)
+	if dispatchAdmin(holder, nil, nil, stranger) {
+		t.Fatal("a stranger sent a message")
+	}
+	ev := priv("motoko", "idimmu", "uid[1710]", line)
+	buf := captureBotLog(t)
+	if !dispatchAdmin(holder, nil, nil, ev) {
+		t.Fatal("the operator msg was ignored")
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "admin msg=idlebot") || strings.Contains(logged, "s3cret") {
+		t.Fatal(logged)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.VaultPath, "channels.json")); !os.IsNotExist(err) {
+		t.Fatal("msg wrote the channel list")
+	}
+	if !redactOperatorMsg(cfg, ev) || redactOperatorMsg(cfg, stranger) {
+		t.Fatal("redaction did not follow the operator")
+	}
+	prefixed := priv("motoko", "idimmu", "uid[1710]", "motoko: msg idlebot LOGIN motoko s3cret")
+	if !redactOperatorMsg(cfg, prefixed) {
+		t.Fatal("a prefixed msg was logged")
+	}
+}
+
+func TestIdleRPGLoginAndDrop(t *testing.T) {
+	cfg := testConfig()
+	cfg.IdlerpgChannel = "#idlerpg"
+	cfg.IdlerpgBot = "idlebot"
+	cfg.IdlerpgUser = "motoko"
+	channel := priv("#idlerpg", "stats", "", "motoko hello")
+	if !quietGame(cfg, channel) {
+		t.Fatal("a game channel line was kept")
+	}
+	if !quietGame(cfg, priv("#IdleRPG", "stats", "", "motoko")) {
+		t.Fatal("channel case was treated as a different room")
+	}
+	if quietGame(cfg, priv("#chill", "stats", "", "motoko hello")) {
+		t.Fatal("#chill was dropped")
+	}
+	if quietGame(cfg, priv("motoko", "idlebot", "", "Logon successful")) {
+		t.Fatal("a private message from idlebot was dropped")
+	}
+	if _, _, ok := idleLoginLine(cfg); ok {
+		t.Fatal("an empty password produced a login")
+	}
+	cfg.IdlerpgPass = "s3cret"
+	target, text, ok := idleLoginLine(cfg)
+	if !ok || target != "idlebot" || text != "LOGIN motoko s3cret" {
+		t.Fatalf("target %q text %q ok %v", target, text, ok)
+	}
+	cfg.IdlerpgUser = "Motoko"
+	cfg.IdlerpgClass = "ghost in the shell"
+	regTarget, regText, regOK := idleRegisterLine(cfg)
+	if !regOK || regTarget != "idlebot" || regText != "REGISTER Motoko s3cret ghost in the shell" {
+		t.Fatalf("target %q text %q ok %v", regTarget, regText, regOK)
+	}
+	if _, loginText, ok := idleLoginLine(cfg); !ok || loginText != "LOGIN Motoko s3cret" {
+		t.Fatal(loginText)
+	}
+	cfg.IdlerpgClass = ""
+	if _, _, ok := idleRegisterLine(cfg); ok {
+		t.Fatal("an empty class produced a register")
+	}
+	t.Setenv("MILLA_IDLERPG_PASS", "from-env")
+	t.Setenv("MILLA_IDLERPG_CLASS", "ghost in the shell")
+	fresh := &TomlConfig{IdlerpgUser: "motoko", IdlerpgBot: "idlebot"}
+	applyRuntimeSecrets(fresh)
+	if fresh.IdlerpgPass != "from-env" || fresh.IdlerpgClass != "ghost in the shell" {
+		t.Fatal(fresh.IdlerpgPass, fresh.IdlerpgClass)
+	}
+	fresh.IdlerpgPass = "already"
+	applyRuntimeSecrets(fresh)
+	if fresh.IdlerpgPass != "already" {
+		t.Fatal(fresh.IdlerpgPass)
+	}
+	kept := mergeLive(&TomlConfig{IdlerpgPass: "kept"}, &TomlConfig{})
+	if kept.IdlerpgPass != "kept" {
+		t.Fatal(kept.IdlerpgPass)
+	}
+}
+
 func TestAdminJoinUpdatesSavedChannels(t *testing.T) {
 	dir := t.TempDir()
 	cfg := testConfig()

@@ -1,5 +1,5 @@
 # WDMA observer. Commands stay off. Secrets come from the environment:
-# LUNA_API_KEY and MILLA_SASL_PASS. This file does not contain them.
+# LUNA_API_KEY, MILLA_SASL_PASS, and MILLA_IDLERPG_PASS. This file does not contain them.
 
 [ircd.wdma]
 ircServer = "irc.fakedoor.store"
@@ -28,5 +28,8 @@ contextReserve = 8192
 modelContext = 131072
 activeWindow = 8192
 ircChannels = [["#milla"]]
+idlerpgChannel = "#idlerpg"
+idlerpgBot = "idlebot"
+idlerpgUser = "Motoko"
 plugins = []
 scrapeChannels = []
