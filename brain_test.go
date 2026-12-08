@@ -65,7 +65,8 @@ func TestIgnoredChannelIsLogged(t *testing.T) {
 	cfg.Verbose = true
 	cfg.AllowedAccount = "uid[1710]"
 	cfg.AllowedHost = "idimmu@potato.com"
-	ev := from("#milla", "someone", "someone", "evil.example", "", "hi milla")
+	cfg.IrcNick = "milla"
+	ev := from("#milla", "milla", "milla", "potato.com", "", "hi milla")
 	_, ok := chatTurn(cfg, nil, ev)
 	traceIncoming(cfg, ev)
 	traceDecision(cfg, ev, ok)
@@ -111,16 +112,17 @@ func TestHostmaskRepliesInChannelAndDM(t *testing.T) {
 		t.Fatalf("dm: %q %v", prompt, ok)
 	}
 	other := from("#milla", "idimmu", "idimmu", "evil.example", "", "hi milla")
-	if _, ok := chatTurn(cfg, nil, other); ok {
-		t.Fatal("other host was accepted")
+	if _, ok := chatTurn(cfg, nil, other); !ok {
+		t.Fatal("other host was ignored")
 	}
 }
 
-func TestChannelAddressIsSilent(t *testing.T) {
+func TestChannelAddressIsTalk(t *testing.T) {
 	cfg := testConfig()
 	ev := priv("#wdma", "someone", "someone", "milla: hello")
-	if _, ok := chatTurn(cfg, nil, ev); ok {
-		t.Fatal("channel chat was accepted")
+	prompt, ok := chatTurn(cfg, nil, ev)
+	if !ok || prompt != "hello" {
+		t.Fatalf("%q %v", prompt, ok)
 	}
 }
 
@@ -150,8 +152,8 @@ func TestReplyAllTalksToAnyoneButOrdersStayPrivate(t *testing.T) {
 		t.Fatal("she answered herself")
 	}
 	cfg.ReplyAll = false
-	if _, ok := chatTurn(cfg, nil, someone); ok {
-		t.Fatal("reply all off still answered")
+	if _, ok := chatTurn(cfg, nil, someone); !ok {
+		t.Fatal("talk was refused with the flag off")
 	}
 	admin := priv("motoko", "idimmu", "uid[1710]", "join: #chill")
 	if !dispatchAdmin(holder, nil, nil, admin) {
@@ -178,20 +180,24 @@ func TestReplyAllEnv(t *testing.T) {
 
 func TestDMRequiresAccount(t *testing.T) {
 	cfg := testConfig()
-	cases := []struct {
-		name    string
-		event   girc.Event
-		allowed bool
-	}{
-		{"right account", priv("milla", "notthesame", "idimmu@potato.com", "hello"), true},
-		{"nick only", priv("milla", "idimmu", "", "hello"), false},
-		{"other account", priv("milla", "idimmu", "other@potato.com", "hello"), false},
+	cfg.IrcChannels = [][]string{{"#milla"}}
+	holder := &atomicConfig{}
+	holder.Store(cfg)
+	cases := []girc.Event{
+		priv("milla", "notthesame", "idimmu@potato.com", "hello"),
+		priv("milla", "idimmu", "", "hello"),
+		priv("milla", "idimmu", "other@potato.com", "hello"),
 	}
-	for _, tc := range cases {
-		_, ok := chatTurn(cfg, nil, tc.event)
-		if ok != tc.allowed {
-			t.Fatalf("%s: got %v", tc.name, ok)
+	for _, ev := range cases {
+		if _, ok := chatTurn(cfg, nil, ev); !ok {
+			t.Fatalf("talk was refused: %#v", ev.Last())
 		}
+	}
+	if dispatchAdmin(holder, nil, nil, priv("milla", "idimmu", "", "/join #wdma")) {
+		t.Fatal("nick only joined")
+	}
+	if !dispatchAdmin(holder, nil, nil, priv("milla", "notthesame", "idimmu@potato.com", "/join #wdma")) {
+		t.Fatal("the operator join was refused")
 	}
 }
 
@@ -818,7 +824,7 @@ func TestPackReplyUsesTodayAndCapsTheDossier(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "knowledge.jsonl"), []byte(fact), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	packed := packReply(dir, "", "what about belgarath", "#naschat", []string{"#naschat"}, day)
+	packed := packReply(dir, "", "what about belgarath", "#naschat", []string{"#naschat"}, day, "")
 	if strings.Contains(packed, "HEADSTART") {
 		t.Fatal("prompt included the start of the day")
 	}
@@ -836,7 +842,7 @@ func TestPackReplySearchesNotesWhenNoNickIsNamed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "knowledge.jsonl"), []byte(fact), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	packed := packReply(dir, "", "who mentioned stocks", "dm", nil, time.Now().UTC())
+	packed := packReply(dir, "", "who mentioned stocks", "dm", nil, time.Now().UTC(), "")
 	if !strings.Contains(packed, "lastdictator") || !strings.Contains(packed, "stock portfolio") {
 		t.Fatal(packed)
 	}
@@ -856,8 +862,8 @@ func TestReplyReadsTheChannelLog(t *testing.T) {
 	if err := noteSpoken(vault, "#milla", "milla", "hello", day.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	packed := packReply(dir, "", "what are you up to", "#milla", []string{"#milla"}, day)
-	if !strings.Contains(packed, "hi milla") || !strings.Contains(packed, "\tmilla\thello") {
+	packed := packReply(dir, "", "what are you up to", "#milla", []string{"#milla"}, day, "milla")
+	if !strings.Contains(packed, "hi milla") || strings.Contains(packed, "\tmilla\thello") {
 		t.Fatal(packed)
 	}
 }
@@ -876,7 +882,7 @@ func TestReplyReadsTheDMLog(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "logs", "dm", "2026-12-07.md")); err != nil {
 		t.Fatal(err)
 	}
-	packed := packReply(dir, "", "hello in private", "dm", []string{"#milla"}, day)
+	packed := packReply(dir, "", "hello in private", "dm", []string{"#milla"}, day, "")
 	if !strings.Contains(packed, "hello in private") || !strings.Contains(packed, "### dm") {
 		t.Fatal(packed)
 	}
@@ -889,7 +895,7 @@ func TestDossierPathIsSeparateFromTheLog(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dossiers, "knowledge.jsonl"), []byte(fact), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	packed := packReply(logs, dossiers, "tell me about belgarath", "#milla", nil, time.Now().UTC())
+	packed := packReply(logs, dossiers, "tell me about belgarath", "#milla", nil, time.Now().UTC(), "")
 	if !strings.Contains(packed, "Has a daughter") {
 		t.Fatal(packed)
 	}
@@ -914,9 +920,32 @@ func TestDossierBeatsAnEarlierDenial(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dossiers, "knowledge.jsonl"), []byte(fact), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	packed := packReply(logs, dossiers, "tell me about belgarath", "#milla", nil, day)
+	packed := packReply(logs, dossiers, "tell me about belgarath", "#milla", nil, day, "milla")
 	if !strings.Contains(packed, "Lives in London") || !strings.Contains(packed, "previously said you did not know") {
 		t.Fatal(packed)
+	}
+	if strings.Contains(packed, "I do not know anything about Belgarath") {
+		t.Fatal(packed)
+	}
+}
+
+func TestNotesCoverOnlyAPersonWhoHasNotes(t *testing.T) {
+	dir := t.TempDir()
+	fact := `{"nick":"belgarath","claim":"Lives in London","confidence":"stated","evidence":"London","source":"logs/wdma/2026-06-25.md:1156"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "knowledge.jsonl"), []byte(fact), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if !notesCover(dir, "tell me about belgarath") {
+		t.Fatal("a person with notes was treated as missing")
+	}
+	if notesCover(dir, "do you believe in bigfoot") {
+		t.Fatal("bigfoot was treated as a person note")
+	}
+	if notesCover(dir, "tell me about slk") {
+		t.Fatal("an unknown person was treated as covered")
+	}
+	if notesCover(t.TempDir(), "tell me about belgarath") {
+		t.Fatal("empty notes were treated as covered")
 	}
 }
 

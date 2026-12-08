@@ -194,9 +194,14 @@ func speak(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.E
 
 		return
 	}
-	packed := packReply(vault.Root(), appConfig.DossierPath, prompt, place, channelNames(appConfig), time.Now())
-	if senderAllowed(appConfig, event) {
-		packed = withWeb(packed, gatherWeb(context.Background(), appConfig.BraveSearchKey, searchQuery(prompt, appConfig.IrcNick), SafeFetch, appConfig.Verbose))
+	packed := packReply(vault.Root(), appConfig.DossierPath, prompt, place, channelNames(appConfig), time.Now(), appConfig.IrcNick)
+	query := searchQuery(prompt, appConfig.IrcNick)
+	root := appConfig.DossierPath
+	if root == "" {
+		root = vault.Root()
+	}
+	if !notesCover(root, query) {
+		packed = withWeb(packed, gatherWeb(context.Background(), appConfig.BraveSearchKey, query, SafeFetch, appConfig.Verbose))
 	}
 	system := replyPrompt(vault.Root(), appConfig.SystemPrompt)
 	result, err := lunaChat(context.Background(), appConfig, system, packed, 1024, false, appConfig.Verbose)

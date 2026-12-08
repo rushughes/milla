@@ -71,11 +71,8 @@ func conversational(appConfig *TomlConfig, event girc.Event) bool {
 	if strings.EqualFold(event.Source.Name, appConfig.IrcNick) {
 		return false
 	}
-	if senderAllowed(appConfig, event) {
-		return true
-	}
 
-	return appConfig.ReplyAll
+	return true
 }
 
 func chatTurn(appConfig *TomlConfig, client *girc.Client, event girc.Event) (string, bool) {
