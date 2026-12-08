@@ -136,8 +136,9 @@ func reloadIRC(path string, holder *atomicConfig, irc *girc.Client) error {
 	}
 	merged := mergeLive(prev, &next)
 	if err := applySavedChannels(merged); err != nil {
-		log.Printf("channels: %v", err)
+		errorf("channels: %v", err)
 	}
+	setVerboseLogging(merged.Verbose)
 	join, part := channelDiff(prev, merged)
 	holder.Store(merged)
 	if irc == nil || !irc.IsConnected() {

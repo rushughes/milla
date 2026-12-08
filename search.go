@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -120,9 +119,7 @@ func gatherWeb(ctx context.Context, apiKey, query string, fetch func(context.Con
 	defer cancel()
 	hits, err := braveSearch(ctx, apiKey, query)
 	if err != nil {
-		if verbose {
-			log.Printf("web search error: %v", err)
-		}
+		errorf("web search error: %v", err)
 
 		return ""
 	}
@@ -133,7 +130,7 @@ func gatherWeb(ctx context.Context, apiKey, query string, fetch func(context.Con
 				titles = append(titles, hit.Title)
 			}
 		}
-		log.Printf("web search query=%q titles=%q", query, strings.Join(titles, "; "))
+		debugf("web search query=%q titles=%q", query, strings.Join(titles, "; "))
 	}
 
 	var b strings.Builder
@@ -158,7 +155,7 @@ func gatherWeb(ctx context.Context, apiKey, query string, fetch func(context.Con
 		b.WriteString(block)
 		included++
 		if fetched && verbose {
-			log.Printf("web page fetched %s", hit.URL)
+			debugf("web page fetched %s", hit.URL)
 		}
 		if b.Len() >= webSectionBytes {
 			break
@@ -176,7 +173,7 @@ func pageText(ctx context.Context, hit searchHit, fetch func(context.Context, st
 		text, err := fetch(ctx, hit.URL)
 		if err != nil {
 			if verbose {
-				log.Printf("web page skipped %s: %v", hit.URL, err)
+				debugf("web page skipped %s: %v", hit.URL, err)
 			}
 		} else if strings.TrimSpace(text) != "" {
 			return trimUTF8(strings.TrimSpace(text), pageBytes), true

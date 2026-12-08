@@ -42,7 +42,7 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 MemoryMax=512M
 TasksMax=64
-ReadWritePaths=/var/lib/milla/vault /var/lock/milla-luna.lock
+ReadWritePaths=/var/lib/milla/vault /var/lib/milla/log /var/lock/milla-luna.lock
 BindReadOnlyPaths=/home/rus/milla-enrich/vault:/var/lib/milla/dossiers
 
 [Install]

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -139,7 +138,7 @@ func ChatGPTHandler(
 		place := logPlace(event)
 		if vault != nil && event.Source != nil {
 			if err := noteSpoken(vault, place, event.Source.Name, event.Last(), time.Now()); err != nil {
-				log.Print(err)
+				errorf("%v", err)
 			}
 		}
 		if dispatchAdmin(holder, vault, client, event) {
@@ -149,7 +148,7 @@ func ChatGPTHandler(
 		if !ok {
 			traceDecision(appConfig, event, false)
 			if (appConfig == nil || !appConfig.Verbose) && isPrivateQuery(event) && event.Source != nil {
-				log.Printf("ignored dm from %s host %q account %q", event.Source.Name, hostmask(event), accountFromEvent(event))
+				infof("ignored dm from %s host %q account %q", event.Source.Name, hostmask(event), accountFromEvent(event))
 			}
 
 			return
@@ -164,16 +163,16 @@ func ChatGPTHandler(
 		}
 		effect := attn.offer(place, speaker, nick, event.Last(), isPrivateQuery(event))
 		if effect.idle() {
-			traceBranch(appConfig, "idle")
+			debugf("idle")
 
 			return
 		}
 		if len(effect.burst) > 0 {
-			traceBranch(appConfig, fmt.Sprintf("attention nick=%s lines=%d", speaker, len(effect.burst)))
+			infof("attention nick=%s lines=%d", speaker, len(effect.burst))
 			speak(holder, vault, client, event, place, burstQuestion(effect.burst))
 		}
 		if effect.immediate != "" {
-			traceBranch(appConfig, fmt.Sprintf("attention nick=%s lines=1", speaker))
+			infof("attention nick=%s lines=1", speaker)
 			speak(holder, vault, client, event, place, effect.immediate)
 		}
 	})
@@ -202,7 +201,7 @@ func speak(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.E
 	system := replyPrompt(vault.Root(), appConfig.SystemPrompt)
 	result, err := lunaChat(context.Background(), appConfig, system, packed, 1024, false, appConfig.Verbose)
 	if err != nil {
-		log.Print(err)
+		errorf("%v", err)
 		traceIRCOut(appConfig, "I could not ask Luna.")
 		client.Cmd.Reply(event, "I could not ask Luna.")
 
@@ -214,6 +213,6 @@ func speak(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.E
 	traceIRCOut(appConfig, result)
 	SendToIRC(client, event, result, "noop")
 	if err := noteSpoken(vault, place, appConfig.IrcNick, result, time.Now()); err != nil {
-		log.Print(err)
+		errorf("%v", err)
 	}
 }

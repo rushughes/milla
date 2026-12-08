@@ -769,11 +769,13 @@ func WatchListHandler(irc *girc.Client, appConfig TomlConfig) {
 }
 
 func runIRC(appConfig TomlConfig) {
+	setVerboseLogging(appConfig.Verbose)
+	enableBotLogFile(botLogDir)
 	appConfig.CommandsEnabled = false
 	appConfig.Plugins = nil
 	held := appConfig
 	if err := applySavedChannels(&held); err != nil {
-		log.Printf("channels: %v", err)
+		errorf("channels: %v", err)
 	}
 	holder := &atomicConfig{}
 	holder.Store(&held)
@@ -857,7 +859,7 @@ func runIRC(appConfig TomlConfig) {
 		}
 		vault = opened
 		if err := ensureSoul(vault.Root()); err != nil {
-			log.Printf("soul: %v", err)
+			errorf("soul: %v", err)
 		}
 	}
 
@@ -866,7 +868,7 @@ func runIRC(appConfig TomlConfig) {
 			if len(channel) == 0 || channel[0] == "" {
 				continue
 			}
-			log.Printf("nick %s joining %s", client.GetNick(), channel[0])
+			infof("nick %s joining %s", client.GetNick(), channel[0])
 			IrcJoin(irc, channel)
 		}
 	})

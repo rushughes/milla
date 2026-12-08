@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -160,9 +159,7 @@ var errThinkingTruncated = errors.New("thinking truncated")
 func lunaChat(ctx context.Context, cfg *TomlConfig, system, user string, maxTokens int, jsonObject, trace bool) (string, error) {
 	text, err := lunaChatOnce(ctx, cfg, system, user, maxTokens, jsonObject, !jsonObject, trace)
 	if errors.Is(err, errThinkingTruncated) {
-		if trace {
-			log.Print("luna retry without thinking")
-		}
+		warnf("luna retry without thinking")
 
 		return lunaChatOnce(ctx, cfg, system, user, maxTokens, jsonObject, false, trace)
 	}
@@ -175,7 +172,7 @@ func lunaChatOnce(ctx context.Context, cfg *TomlConfig, system, user string, max
 		maxTokens = 512
 	}
 	if trace {
-		log.Print("luna wait")
+		debugf("luna wait")
 	}
 
 	return withLunaLock(func() (string, error) {
@@ -187,10 +184,12 @@ func lunaChatLocked(ctx context.Context, cfg *TomlConfig, system, user string, m
 	if cfg.Endpoint == "" || cfg.Model == "" {
 		return "", fmt.Errorf("luna endpoint and model are required")
 	}
+	if !jsonObject {
+		infof("luna request system=%d user=%d", len(system), len(user))
+	}
 	if trace {
-		log.Printf("luna request system=%d user=%d", len(system), len(user))
-		log.Printf("luna system %s", logCap(system))
-		log.Printf("luna user %s", logCap(user))
+		debugf("luna system %s", logCap(system))
+		debugf("luna user %s", logCap(user))
 	}
 	temperature := 0.0
 	if thinking {
@@ -227,25 +226,23 @@ func lunaChatLocked(ctx context.Context, cfg *TomlConfig, system, user string, m
 	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
-		if trace {
-			log.Printf("luna response error after %s: %v", time.Since(started).Round(time.Millisecond), err)
-		}
+		errorf("luna response error after %s: %v", time.Since(started).Round(time.Millisecond), err)
 
 		return "", err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
+		errorf("luna response error after %s: %v", time.Since(started).Round(time.Millisecond), err)
+
 		return "", err
-	}
-	if trace {
-		log.Printf("luna response status=%d %s body=%s", resp.StatusCode, time.Since(started).Round(time.Millisecond), logCap(string(body)))
 	}
 	if resp.StatusCode >= 300 {
 		snippet := string(body)
 		if len(snippet) > 400 {
 			snippet = snippet[:400]
 		}
+		errorf("luna status %d: %s", resp.StatusCode, snippet)
 
 		return "", fmt.Errorf("luna status %d: %s", resp.StatusCode, snippet)
 	}
@@ -259,10 +256,15 @@ func lunaChatLocked(ctx context.Context, cfg *TomlConfig, system, user string, m
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(body, &decoded); err != nil {
+		errorf("luna response error after %s: %v", time.Since(started).Round(time.Millisecond), err)
+
 		return "", err
 	}
 	if len(decoded.Choices) == 0 {
-		return "", fmt.Errorf("empty luna response")
+		err := fmt.Errorf("empty luna response")
+		errorf("luna response error after %s: %v", time.Since(started).Round(time.Millisecond), err)
+
+		return "", err
 	}
 	content := stripThink(decoded.Choices[0].Message.Content)
 	if strings.TrimSpace(content) == "" && thinking && decoded.Choices[0].Finish == "length" {
@@ -270,6 +272,12 @@ func lunaChatLocked(ctx context.Context, cfg *TomlConfig, system, user string, m
 	}
 	if strings.TrimSpace(content) == "" && !thinking {
 		content = stripThink(decoded.Choices[0].Message.Reasoning)
+	}
+	if !jsonObject {
+		infof("luna response status=%d %s finish=%s content=%d", resp.StatusCode, time.Since(started).Round(time.Millisecond), decoded.Choices[0].Finish, len(strings.TrimSpace(content)))
+	}
+	if trace {
+		debugf("luna response body=%s", logCap(string(body)))
 	}
 
 	return content, nil

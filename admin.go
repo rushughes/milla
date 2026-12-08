@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,7 +265,7 @@ func dispatchAdmin(holder *atomicConfig, vault *Vault, client *girc.Client, even
 		return false
 	}
 	if effect.verb == "rejected" || effect.verb == "help" || effect.verb == "shutdown" {
-		traceBranch(cfg, adminBranch(effect))
+		infof("%s", adminBranch(effect))
 		replyAdmin(client, event, effect.reply)
 		if effect.verb == "shutdown" {
 			finishShutdown(client, vault)
@@ -282,14 +281,14 @@ func dispatchAdmin(holder *atomicConfig, vault *Vault, client *girc.Client, even
 	}
 	if root != "" {
 		if err := saveChannels(root, next); err != nil {
-			log.Print(err)
-			traceBranch(cfg, "admin rejected")
+			errorf("%v", err)
+			infof("admin rejected")
 			replyAdmin(client, event, "rejected")
 
 			return true
 		}
 	}
-	traceBranch(cfg, adminBranch(effect))
+	infof("%s", adminBranch(effect))
 	updated := *cfg
 	updated.IrcChannels = channelsFromNames(next)
 	holder.Store(&updated)
@@ -316,7 +315,7 @@ func finishShutdown(client *girc.Client, vault *Vault) {
 	}
 	if vault != nil {
 		if err := vault.Close(); err != nil {
-			log.Print(err)
+			errorf("%v", err)
 		}
 	}
 	exitProcess(0)

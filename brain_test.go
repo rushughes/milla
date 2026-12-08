@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -62,9 +60,7 @@ func TestCommandLatchDoesNotMutateConfig(t *testing.T) {
 }
 
 func TestIgnoredChannelIsLogged(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf := captureBotLog(t)
 	cfg := testConfig()
 	cfg.Verbose = true
 	cfg.AllowedAccount = "uid[1710]"
@@ -1047,9 +1043,7 @@ func TestDMOrdersJoinWithoutLuna(t *testing.T) {
 
 func TestDMDecisionLog(t *testing.T) {
 	dir := t.TempDir()
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf := captureBotLog(t)
 	cfg := testConfig()
 	cfg.Verbose = true
 	cfg.IrcNick = "motoko"
@@ -1213,9 +1207,7 @@ func operatorHolder(dir string) *atomicConfig {
 func TestHelpListsCommandsWithoutSaving(t *testing.T) {
 	dir := t.TempDir()
 	holder := operatorHolder(dir)
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf := captureBotLog(t)
 	for _, line := range []string{"help", "/help", "motoko help", "motoko: help"} {
 		buf.Reset()
 		ev := priv("motoko", "idimmu", "uid[1710]", line)

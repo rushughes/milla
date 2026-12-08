@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/lrstanley/girc"
@@ -36,32 +35,28 @@ func describePrivmsg(event girc.Event) string {
 	return fmt.Sprintf("privmsg place=%s target=%s nick=%s host=%q account=%q text=%q", place, target, nick, hostmask(event), accountFromEvent(event), event.Last())
 }
 
-func traceBranch(cfg *TomlConfig, branch string) {
-	if cfg == nil || !cfg.Verbose || branch == "" {
-		return
-	}
-	log.Print(branch)
-}
-
 func traceIncoming(cfg *TomlConfig, event girc.Event) {
-	if cfg == nil || !cfg.Verbose {
+	if cfg == nil {
 		return
 	}
-	log.Print(describePrivmsg(event))
+	debugf("%s", describePrivmsg(event))
 }
 
 func traceDecision(cfg *TomlConfig, _ girc.Event, accepted bool) {
+	if cfg == nil {
+		return
+	}
 	if accepted {
-		traceBranch(cfg, "luna")
+		infof("luna")
 
 		return
 	}
-	traceBranch(cfg, "ignored")
+	debugf("ignored")
 }
 
 func traceIRCOut(cfg *TomlConfig, message string) {
-	if cfg == nil || !cfg.Verbose {
+	if cfg == nil {
 		return
 	}
-	log.Printf("irc out %q", strings.Join(sanitizeIRCReply(message), "\n"))
+	infof("irc out %q", strings.Join(sanitizeIRCReply(message), "\n"))
 }

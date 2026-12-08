@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 )
@@ -105,9 +103,7 @@ func TestWebSearchDoesNotLogTheToken(t *testing.T) {
 	defer srv.Close()
 	restoreSearchEndpoint(t, srv.URL)
 
-	var buf strings.Builder
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf := captureBotLog(t)
 	web := gatherWeb(context.Background(), "brave-token-not-for-logs", "earthquake safety", SafeFetch, true)
 	if strings.Contains(buf.String(), "brave-token-not-for-logs") {
 		t.Fatal(buf.String())
