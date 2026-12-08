@@ -1195,3 +1195,140 @@ func TestLunaLockSerializes(t *testing.T) {
 		t.Fatal("second call stayed blocked")
 	}
 }
+
+func operatorHolder(dir string) *atomicConfig {
+	cfg := testConfig()
+	cfg.IrcNick = "motoko"
+	cfg.AllowedAccount = "uid[1710]"
+	cfg.AllowedHost = "idimmu@potato.com"
+	cfg.VaultPath = dir
+	cfg.IrcChannels = [][]string{{"#milla"}, {"#chill"}}
+	cfg.Verbose = true
+	holder := &atomicConfig{}
+	holder.Store(cfg)
+
+	return holder
+}
+
+func TestHelpListsCommandsWithoutSaving(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	for _, line := range []string{"help", "/help", "motoko help", "motoko: help"} {
+		buf.Reset()
+		ev := priv("motoko", "idimmu", "uid[1710]", line)
+		if !dispatchAdmin(holder, nil, nil, ev) {
+			t.Fatalf("%s was ignored", line)
+		}
+		names := channelNames(holder.Load())
+		if len(names) != 2 || names[0] != "#milla" || names[1] != "#chill" {
+			t.Fatalf("%s channels %v", line, names)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "channels.json")); !os.IsNotExist(err) {
+			t.Fatalf("%s wrote the channel list", line)
+		}
+		got := buf.String()
+		if !strings.Contains(got, "admin help") {
+			t.Fatalf("%s log %s", line, got)
+		}
+	}
+	_, effect, handled := adminCommand([]string{"#milla"}, "help")
+	if !handled || effect.verb != "help" {
+		t.Fatalf("handled %v %#v", handled, effect)
+	}
+	for _, word := range []string{"join", "part", "channels", "help", "shutdown"} {
+		if !strings.Contains(effect.reply, word) {
+			t.Fatalf("reply %q missing %s", effect.reply, word)
+		}
+	}
+}
+
+func TestShutdownFlushesAndExits(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	vault, err := OpenVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault.batch = true
+	when := time.Date(2026, 12, 7, 22, 30, 0, 0, time.UTC)
+	if err := noteSpoken(vault, "dm", "idimmu", "good night", when); err != nil {
+		t.Fatal(err)
+	}
+	exited := 0
+	prev := exitProcess
+	exitProcess = func(code int) { exited = code + 1 }
+	t.Cleanup(func() { exitProcess = prev })
+	for _, line := range []string{"shutdown", "/shutdown", "motoko shutdown", "motoko: shutdown"} {
+		exited = 0
+		ev := priv("motoko", "idimmu", "uid[1710]", line)
+		if !dispatchAdmin(holder, vault, nil, ev) {
+			t.Fatalf("%s was ignored", line)
+		}
+		if exited != 1 {
+			t.Fatalf("%s exit %d", line, exited)
+		}
+		names := channelNames(holder.Load())
+		if len(names) != 2 || names[0] != "#milla" || names[1] != "#chill" {
+			t.Fatalf("%s channels %v", line, names)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "channels.json")); !os.IsNotExist(err) {
+		t.Fatal("shutdown wrote the channel list")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "logs", "dm", "2026-12-07.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "good night") {
+		t.Fatal(string(data))
+	}
+	_, effect, handled := adminCommand(nil, "/shutdown")
+	if !handled || effect.reply != "shutting down" || effect.verb != "shutdown" {
+		t.Fatalf("handled %v %#v", handled, effect)
+	}
+}
+
+func TestShutdownDoesNotTakeASentence(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	prev := exitProcess
+	exitProcess = func(int) { t.Fatal("a sentence shut her down") }
+	t.Cleanup(func() { exitProcess = prev })
+	talk := priv("motoko", "idimmu", "uid[1710]", "shutdown the laptop")
+	if dispatchAdmin(holder, nil, nil, talk) {
+		t.Fatal("a sentence was an order")
+	}
+	bad := priv("motoko", "idimmu", "uid[1710]", "/shutdown now")
+	if !dispatchAdmin(holder, nil, nil, bad) {
+		t.Fatal("an explicit extra word was ignored")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "channels.json")); !os.IsNotExist(err) {
+		t.Fatal("rejected shutdown wrote the channel list")
+	}
+	names := channelNames(holder.Load())
+	if len(names) != 2 || names[0] != "#milla" || names[1] != "#chill" {
+		t.Fatal(names)
+	}
+}
+
+func TestShutdownIgnoresChannelAndStranger(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	prev := exitProcess
+	exitProcess = func(int) { t.Fatal("someone else shut her down") }
+	t.Cleanup(func() { exitProcess = prev })
+	channel := priv("#chill", "idimmu", "uid[1710]", "shutdown")
+	if dispatchAdmin(holder, nil, nil, channel) {
+		t.Fatal("a channel line was an order")
+	}
+	stranger := priv("motoko", "slk", "", "help")
+	if dispatchAdmin(holder, nil, nil, stranger) {
+		t.Fatal("a stranger was obeyed")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "channels.json")); !os.IsNotExist(err) {
+		t.Fatal("an ignored line wrote the channel list")
+	}
+}

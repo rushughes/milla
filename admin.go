@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/lrstanley/girc"
@@ -71,12 +72,20 @@ func commandWord(field string) (string, bool) {
 	return strings.ToLower(word), explicit
 }
 
+const helpReply = "commands: join, part, channels, help, shutdown"
+
+var exitProcess = os.Exit
+
 func adminBranch(effect adminEffect) string {
 	switch effect.verb {
 	case "join":
 		return "admin join=" + effect.asked
 	case "part":
 		return "admin part=" + effect.asked
+	case "help":
+		return "admin help"
+	case "shutdown":
+		return "admin shutdown"
 	case "rejected":
 		return "admin rejected"
 	default:
@@ -102,6 +111,20 @@ func adminCommand(names []string, line string) ([]string, adminEffect, bool) {
 		}
 
 		return next, adminEffect{reply: formatChannels(next), verb: "channels"}, true
+	case "help", "shutdown":
+		if len(fields) != 1 {
+			if explicit {
+				return next, adminEffect{reply: "rejected", verb: "rejected"}, true
+			}
+
+			return next, adminEffect{}, false
+		}
+		reply := helpReply
+		if word == "shutdown" {
+			reply = "shutting down"
+		}
+
+		return next, adminEffect{reply: reply, verb: word}, true
 	case "join", "part":
 		if len(fields) != 2 || !validChannel(fields[1]) {
 			if explicit {
@@ -242,9 +265,12 @@ func dispatchAdmin(holder *atomicConfig, vault *Vault, client *girc.Client, even
 	if !handled {
 		return false
 	}
-	if effect.verb == "rejected" {
+	if effect.verb == "rejected" || effect.verb == "help" || effect.verb == "shutdown" {
 		traceBranch(cfg, adminBranch(effect))
 		replyAdmin(client, event, effect.reply)
+		if effect.verb == "shutdown" {
+			finishShutdown(client, vault)
+		}
 
 		return true
 	}
@@ -278,4 +304,20 @@ func dispatchAdmin(holder *atomicConfig, vault *Vault, client *girc.Client, even
 	replyAdmin(client, event, effect.reply)
 
 	return true
+}
+
+func finishShutdown(client *girc.Client, vault *Vault) {
+	if client != nil {
+		client.Quit("shutdown")
+		deadline := time.Now().Add(2 * time.Second)
+		for client.IsConnected() && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if vault != nil {
+		if err := vault.Close(); err != nil {
+			log.Print(err)
+		}
+	}
+	exitProcess(0)
 }
