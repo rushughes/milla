@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lrstanley/girc"
 )
@@ -59,7 +60,10 @@ func SendToIRC(
 ) {
 	chunks := sanitizeIRCReply(strings.Join(chunker(message, chromaFormatter), "\n"))
 
-	for _, chunk := range chunks {
+	for i, chunk := range chunks {
+		if i > 0 {
+			time.Sleep(500 * time.Millisecond)
+		}
 		client.Cmd.Reply(event, chunk)
 	}
 }

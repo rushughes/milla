@@ -216,6 +216,32 @@ func TestIRCInjectionStaysInLines(t *testing.T) {
 	}
 }
 
+func TestLongReplyWrapsOntoTheNextLine(t *testing.T) {
+	sentence := strings.TrimSpace(strings.Repeat("alpha ", 90)) + " omega"
+	lines := sanitizeIRCReply(sentence)
+	if len(lines) < 2 {
+		t.Fatalf("lines: %#v", lines)
+	}
+	joined := strings.Join(lines, " ")
+	if !strings.HasSuffix(joined, "omega") {
+		t.Fatalf("tail dropped: %q", joined)
+	}
+	limit := girc.DefaultMaxLineLength - girc.DefaultMaxPrefixLength
+	for _, line := range lines {
+		if len(line) > maxIRCBytes {
+			t.Fatalf("len %d %q", len(line), line)
+		}
+		if strings.Contains(line, "alph") && !strings.Contains(line, "alpha") {
+			t.Fatalf("split a word: %q", line)
+		}
+		target := strings.Repeat("c", 50)
+		wire := len("PRIVMSG") + 2 + len(target) + 1 + len(line)
+		if wire >= limit {
+			t.Fatalf("girc would split %d %q", wire, line)
+		}
+	}
+}
+
 func TestWindowOverlapAndBudget(t *testing.T) {
 	cfg := &TomlConfig{}
 	AddSaneDefaults(cfg)

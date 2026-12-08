@@ -7,10 +7,13 @@ import (
 	"github.com/lrstanley/girc"
 )
 
-const (
-	maxIRCLines = 8
-	maxIRCBytes = 400
-)
+const maxIRCLines = 8
+
+// maxIRCBytes stays under girc's default split. The budget is the line length
+// minus the prefix allowance, "PRIVMSG", the spaces and colon, and a
+// 50-character target. The split uses a strict less-than, so this stops one
+// byte earlier.
+var maxIRCBytes = girc.DefaultMaxLineLength - girc.DefaultMaxPrefixLength - len("PRIVMSG") - 2 - 50 - 1 - 1
 
 func accountFromEvent(event girc.Event) string {
 	if event.Tags == nil {
@@ -104,22 +107,62 @@ func sanitizeIRCReply(message string) []string {
 	message = strings.ReplaceAll(message, "\x00", "")
 
 	parts := strings.Split(message, "\n")
-	out := make([]string, 0, len(parts))
+	out := make([]string, 0, maxIRCLines)
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		if len(part) > maxIRCBytes {
-			part = trimUTF8(part, maxIRCBytes)
-		}
-		out = append(out, part)
-		if len(out) == maxIRCLines {
-			break
+		for _, line := range wrapIRCLine(part) {
+			out = append(out, line)
+			if len(out) == maxIRCLines {
+				return out
+			}
 		}
 	}
 
 	return out
+}
+
+func wrapIRCLine(part string) []string {
+	var lines []string
+	var b strings.Builder
+	flush := func() {
+		if b.Len() == 0 {
+			return
+		}
+		lines = append(lines, b.String())
+		b.Reset()
+	}
+	for _, word := range strings.Fields(part) {
+		for len(word) > maxIRCBytes {
+			flush()
+			piece := trimUTF8(word, maxIRCBytes)
+			if piece == "" {
+				word = ""
+				break
+			}
+			lines = append(lines, piece)
+			word = word[len(piece):]
+		}
+		if word == "" {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString(word)
+			continue
+		}
+		if b.Len()+1+len(word) > maxIRCBytes {
+			flush()
+			b.WriteString(word)
+			continue
+		}
+		b.WriteByte(' ')
+		b.WriteString(word)
+	}
+	flush()
+
+	return lines
 }
 
 func trimUTF8(s string, maxBytes int) string {
