@@ -95,9 +95,19 @@ func packReply(logRoot, dossierRoot, question, focus string, channels []string, 
 	} else {
 		b.WriteString(tails.String())
 	}
+	lore := ""
+	if asksSirStats(question) {
+		lore = sirStatsNote(logRoot)
+	}
 	b.WriteString("\n## What you know\n")
+	if lore != "" {
+		b.WriteString(lore)
+		b.WriteString("\n\n")
+	}
 	if len(selected) == 0 {
-		b.WriteString("Nothing on them.\n")
+		if lore == "" {
+			b.WriteString("Nothing on them.\n")
+		}
 		if len(asked) == 0 {
 			b.WriteString(topicNotes(facts, question))
 		}
@@ -111,6 +121,40 @@ func packReply(logRoot, dossierRoot, question, focus string, channels []string, 
 	b.WriteByte('\n')
 
 	return b.String()
+}
+
+func asksSirStats(question string) bool {
+	return strings.Contains(strings.ToLower(question), "sir stats")
+}
+
+func sirStatsCovered(root, question string) bool {
+	return asksSirStats(question) && sirStatsNote(root) != ""
+}
+
+func sirStatsNote(root string) string {
+	if strings.TrimSpace(root) == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "concepts", "sir-stats.md"))
+	if err != nil {
+		return ""
+	}
+
+	return stripFrontmatter(string(raw))
+}
+
+func stripFrontmatter(body string) string {
+	body = strings.TrimPrefix(body, "\ufeff")
+	if !strings.HasPrefix(body, "---\n") {
+		return strings.TrimSpace(body)
+	}
+	rest := body[len("---\n"):]
+	i := strings.Index(rest, "\n---\n")
+	if i < 0 {
+		return strings.TrimSpace(body)
+	}
+
+	return strings.TrimSpace(rest[i+len("\n---\n"):])
 }
 
 func withWeb(packed, web string) string {

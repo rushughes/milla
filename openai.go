@@ -200,7 +200,7 @@ func speak(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.E
 	if root == "" {
 		root = vault.Root()
 	}
-	if !notesCover(root, query) {
+	if !notesCover(root, query) && !sirStatsCovered(vault.Root(), query) {
 		packed = withWeb(packed, gatherWeb(context.Background(), appConfig.BraveSearchKey, query, SafeFetch, appConfig.Verbose))
 	}
 	system := replyPrompt(vault.Root(), appConfig.SystemPrompt)

@@ -862,6 +862,45 @@ func TestPackReplyUsesTodayAndCapsTheDossier(t *testing.T) {
 	}
 }
 
+func TestPackReplyIncludesSirStatsOnlyWhenAsked(t *testing.T) {
+	logs := t.TempDir()
+	dossiers := t.TempDir()
+	canon := "bonafide night of the british royalty"
+	note := "---\ntype: concept\nai-first: true\n---\n\n## For future agent\n\nSir Stats is stats.\n\n## Knowledge\n\n- He is a " + canon + ".\n"
+	if err := os.MkdirAll(filepath.Join(logs, "concepts"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logs, "concepts", "sir-stats.md"), []byte(note), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dossiers, "concepts"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dossiers, "concepts", "sir-stats.md"), []byte("---\ntype: concept\n---\n\n## Knowledge\n\n- DOSSIER DECOY\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	packed := packReply(logs, dossiers, "who is Sir Stats", "#chill", nil, time.Now().UTC(), "")
+	if !strings.Contains(packed, canon) || strings.Contains(packed, "type: concept") || strings.Contains(packed, "DOSSIER DECOY") {
+		t.Fatal(packed)
+	}
+	if strings.Contains(packed, "Nothing on them.") {
+		t.Fatal(packed)
+	}
+	other := packReply(logs, dossiers, "who is belgarath", "#chill", nil, time.Now().UTC(), "")
+	if strings.Contains(other, canon) {
+		t.Fatal(other)
+	}
+	if !sirStatsCovered(logs, "tell me about SIR STATS") {
+		t.Fatal("sir stats question was not covered")
+	}
+	if sirStatsCovered(logs, "who is belgarath") {
+		t.Fatal("unrelated question was covered")
+	}
+	if sirStatsCovered(t.TempDir(), "who is sir stats") {
+		t.Fatal("missing note was covered")
+	}
+}
+
 func TestPackReplySearchesNotesWhenNoNickIsNamed(t *testing.T) {
 	dir := t.TempDir()
 	fact := `{"nick":"lastdictator","claim":"Holds a stock portfolio","confidence":"stated","evidence":"stocks","source":"logs/naschat/2026-11-12.md:10"}` + "\n"
