@@ -778,7 +778,9 @@ func runIRC(appConfig TomlConfig) {
 		errorf("channels: %v", err)
 	}
 	holder := &atomicConfig{}
-	holder.Store(&held)
+	if err := holder.storeFresh(&held); err != nil {
+		errorf("sleep: %v", err)
+	}
 
 	var OllamaMemory []MemoryElement
 

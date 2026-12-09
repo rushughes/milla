@@ -1431,7 +1431,7 @@ func TestHelpListsCommandsWithoutSaving(t *testing.T) {
 	if !handled || effect.verb != "help" {
 		t.Fatalf("handled %v %#v", handled, effect)
 	}
-	for _, word := range []string{"join", "part", "channels", "help", "shutdown"} {
+	for _, word := range []string{"join", "part", "channels", "help", "shutdown", "sleep", "wake"} {
 		if !strings.Contains(effect.reply, word) {
 			t.Fatalf("reply %q missing %s", effect.reply, word)
 		}
@@ -1523,5 +1523,381 @@ func TestShutdownIgnoresChannelAndStranger(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "channels.json")); !os.IsNotExist(err) {
 		t.Fatal("an ignored line wrote the channel list")
+	}
+}
+
+func stubAnnounce(t *testing.T, line string, announceErr error) *[]string {
+	t.Helper()
+	var sent []string
+	prevLine := announceLine
+	prevSend := sendChannelLine
+	announceLine = func(*TomlConfig, *Vault, bool) (string, error) {
+		return line, announceErr
+	}
+	sendChannelLine = func(_ *girc.Client, channel, text string) {
+		sent = append(sent, channel+"\t"+text)
+	}
+	t.Cleanup(func() {
+		announceLine = prevLine
+		sendChannelLine = prevSend
+	})
+
+	return &sent
+}
+
+func TestSleepPersistsAndWakes(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	cfg := holder.Load()
+	cfg.IrcChannels = [][]string{{"#milla"}, {"#idlerpg"}, {"#chill"}, {"#IdleRPG"}}
+	cfg.IdlerpgChannel = "#idlerpg"
+	holder.Store(cfg)
+	var sent []string
+	prevLine := announceLine
+	prevSend := sendChannelLine
+	announceLine = func(_ *TomlConfig, _ *Vault, asleep bool) (string, error) {
+		if asleep {
+			return "heading to sleep", nil
+		}
+
+		return "good morning", nil
+	}
+	sendChannelLine = func(_ *girc.Client, channel, text string) {
+		sent = append(sent, channel+"\t"+text)
+	}
+	t.Cleanup(func() {
+		announceLine = prevLine
+		sendChannelLine = prevSend
+	})
+	vault, err := OpenVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+
+	sleeping := priv("motoko", "idimmu", "uid[1710]", "sleep")
+	if !dispatchAdmin(holder, vault, nil, sleeping) {
+		t.Fatal("sleep was ignored")
+	}
+	if !holder.Load().Asleep {
+		t.Fatal("she stayed awake")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "sleep.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "{\"asleep\":true}\n" {
+		t.Fatal(string(data))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "channels.json")); !os.IsNotExist(err) {
+		t.Fatal("sleep wrote the channel list")
+	}
+	if strings.Join(sent, " ") != "#milla\theading to sleep #chill\theading to sleep" {
+		t.Fatal(sent)
+	}
+	if dispatchAdmin(holder, vault, nil, priv("motoko", "slk", "", "wake")) {
+		t.Fatal("a stranger woke her")
+	}
+	if !holder.Load().Asleep {
+		t.Fatal("a stranger cleared sleep")
+	}
+
+	waking := priv("motoko", "idimmu", "uid[1710]", "motoko: wake")
+	if !handlePrivmsgWoke(holder, vault, waking) {
+		t.Fatal("wake was ignored")
+	}
+	if holder.Load().Asleep {
+		t.Fatal("she stayed asleep")
+	}
+	data, err = os.ReadFile(filepath.Join(dir, "sleep.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "{\"asleep\":false}\n" {
+		t.Fatal(string(data))
+	}
+	if strings.Join(sent, " ") != "#milla\theading to sleep #chill\theading to sleep #milla\tgood morning #chill\tgood morning" {
+		t.Fatal(sent)
+	}
+	morning := filepath.Join(dir, "logs", "milla", time.Now().UTC().Format("2006-01-02")+".md")
+	body, err := os.ReadFile(morning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "heading to sleep") || !strings.Contains(string(body), "good morning") {
+		t.Fatal(string(body))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "logs", "idlerpg")); !os.IsNotExist(err) {
+		t.Fatal("idlerpg was announced")
+	}
+}
+
+func handlePrivmsgWoke(holder *atomicConfig, vault *Vault, event girc.Event) bool {
+	handlePrivmsg(holder, vault, nil, newAttention(), event)
+
+	return !holder.Load().Asleep
+}
+
+func TestSleepIgnoresStrangerAndChannel(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	sent := stubAnnounce(t, "heading to sleep", nil)
+	if dispatchAdmin(holder, nil, nil, priv("motoko", "slk", "", "sleep")) {
+		t.Fatal("a stranger put her to sleep")
+	}
+	if dispatchAdmin(holder, nil, nil, priv("#chill", "idimmu", "uid[1710]", "/sleep")) {
+		t.Fatal("a channel line put her to sleep")
+	}
+	if holder.Load().Asleep {
+		t.Fatal("she fell asleep")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sleep.json")); !os.IsNotExist(err) {
+		t.Fatal("an ignored sleep wrote the file")
+	}
+	if len(*sent) != 0 {
+		t.Fatal(*sent)
+	}
+}
+
+func TestAsleepDropsIncomingWithoutANote(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	if err := saveSleep(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.storeFresh(holder.Load()); err != nil {
+		t.Fatal(err)
+	}
+	vault, err := OpenVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+	sent := stubAnnounce(t, "good morning", nil)
+	handlePrivmsg(holder, vault, nil, newAttention(), priv("#chill", "slk", "", "planted fact"))
+	handlePrivmsg(holder, vault, nil, newAttention(), priv("motoko", "slk", "", "planted fact"))
+	handlePrivmsg(holder, vault, nil, newAttention(), priv("motoko", "idimmu", "uid[1710]", "join: #wdma"))
+	handlePrivmsg(holder, vault, nil, newAttention(), priv("motoko", "idimmu", "uid[1710]", "msg idlebot hello"))
+	handlePrivmsg(holder, vault, nil, newAttention(), priv("motoko", "slk", "", "wake"))
+	if !holder.Load().Asleep {
+		t.Fatal("she woke")
+	}
+	names := channelNames(holder.Load())
+	if len(names) != 2 || names[0] != "#milla" || names[1] != "#chill" {
+		t.Fatal(names)
+	}
+	if len(*sent) != 0 {
+		t.Fatal(*sent)
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, "logs", "*", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range matches {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(body), "planted fact") || strings.Contains(string(body), "idlebot") {
+			t.Fatalf("%s logged %s", path, body)
+		}
+	}
+}
+
+func TestSleepFileLoadsFailClosed(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &TomlConfig{VaultPath: dir, Asleep: true}
+	if err := applySavedSleep(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Asleep {
+		t.Fatal("a missing file left her asleep")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sleep.json"), []byte("{"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Asleep = false
+	if err := applySavedSleep(cfg); err == nil || !cfg.Asleep {
+		t.Fatal(err, cfg.Asleep)
+	}
+	if err := os.Remove(filepath.Join(dir, "sleep.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sleep.json"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Asleep = false
+	if err := applySavedSleep(cfg); err == nil || !cfg.Asleep {
+		t.Fatal(err, cfg.Asleep)
+	}
+}
+
+func TestSleepDoesNotTakeASentence(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	sent := stubAnnounce(t, "heading to sleep", nil)
+	if _, _, ok := adminCommand([]string{"#milla"}, "sleep please"); ok {
+		t.Fatal("a sentence was a command")
+	}
+	_, sleepEffect, sleepOK := adminCommand(nil, "sleep")
+	_, wakeEffect, wakeOK := adminCommand(nil, "/wake")
+	if !sleepOK || sleepEffect.reply != "sleeping" || sleepEffect.verb != "sleep" || !wakeOK || wakeEffect.reply != "awake" || wakeEffect.verb != "wake" {
+		t.Fatalf("sleep %#v %v wake %#v %v", sleepEffect, sleepOK, wakeEffect, wakeOK)
+	}
+	if dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "sleep please")) {
+		t.Fatal("a sentence was an order")
+	}
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "/sleep now")) {
+		t.Fatal("an explicit extra word was ignored")
+	}
+	if holder.Load().Asleep {
+		t.Fatal("a rejected sleep stuck")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sleep.json")); !os.IsNotExist(err) {
+		t.Fatal("a rejected sleep wrote the file")
+	}
+	if len(*sent) != 0 {
+		t.Fatal(*sent)
+	}
+}
+
+func TestAnnouncementSkipsIdleRPG(t *testing.T) {
+	cfg := testConfig()
+	cfg.IrcChannels = [][]string{{"#milla"}, {"#idlerpg"}, {"#chill"}, {"#IdleRPG"}}
+	cfg.IdlerpgChannel = "#idlerpg"
+	got := announceChannels(cfg)
+	if len(got) != 2 || got[0] != "#milla" || got[1] != "#chill" {
+		t.Fatal(got)
+	}
+	sent := stubAnnounce(t, "hello\r\nPRIVMSG #wdma :pwned", nil)
+	holder := operatorHolder(t.TempDir())
+	live := holder.Load()
+	live.IrcChannels = cfg.IrcChannels
+	live.IdlerpgChannel = cfg.IdlerpgChannel
+	holder.Store(live)
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "/sleep")) {
+		t.Fatal("sleep was ignored")
+	}
+	if strings.Join(*sent, " ") != "#milla\thello #milla\tPRIVMSG #wdma :pwned #chill\thello #chill\tPRIVMSG #wdma :pwned" {
+		t.Fatal(*sent)
+	}
+	for _, line := range *sent {
+		if strings.ContainsAny(line, "\r\n\x00") {
+			t.Fatal(line)
+		}
+	}
+}
+
+func TestFailedAnnouncementKeepsSleep(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	sent := stubAnnounce(t, "", fmt.Errorf("down"))
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "sleep")) {
+		t.Fatal("sleep was ignored")
+	}
+	if !holder.Load().Asleep {
+		t.Fatal("a failed announcement woke her")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "sleep.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "true") {
+		t.Fatal(string(data))
+	}
+	if len(*sent) != 0 {
+		t.Fatal(*sent)
+	}
+	holder.Load().Asleep = false
+	fresh := holder.Load()
+	fresh.Asleep = false
+	if err := holder.storeFresh(fresh); err != nil {
+		t.Fatal(err)
+	}
+	if !holder.Load().Asleep {
+		t.Fatal("the file was not asleep")
+	}
+}
+
+func TestEmptyAnnouncementKeepsSleep(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	sent := stubAnnounce(t, "\x00\r\n", nil)
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "wake")) {
+		t.Fatal("wake was ignored")
+	}
+	if holder.Load().Asleep {
+		t.Fatal("an empty announcement changed sleep")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sleep.json")); err != nil {
+		t.Fatal(err)
+	}
+	if len(*sent) != 0 {
+		t.Fatal(*sent)
+	}
+}
+
+func TestReloadKeepsSleep(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte("[ircd.motoko]\nircNick = \"motoko\"\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	holder := operatorHolder(dir)
+	holder.Load().IRCDName = "motoko"
+	if err := saveSleep(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if holder.Load().Asleep {
+		t.Fatal("memory was asleep before reload")
+	}
+	if err := reloadIRC(path, holder, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !holder.Load().Asleep {
+		t.Fatal("reload woke her")
+	}
+	if holder.Load().VaultPath != dir {
+		t.Fatal(holder.Load().VaultPath)
+	}
+}
+
+func TestSpeakStaysQuietWhileAsleep(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	if err := saveSleep(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.storeFresh(holder.Load()); err != nil {
+		t.Fatal(err)
+	}
+	vault, err := OpenVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+	speak(holder, vault, nil, priv("#chill", "slk", "", "hi motoko"), "#chill", "hi motoko")
+}
+
+func TestSleepRejectsAMissingVault(t *testing.T) {
+	holder := &atomicConfig{}
+	cfg := testConfig()
+	cfg.IrcNick = "motoko"
+	cfg.AllowedAccount = "uid[1710]"
+	cfg.VaultPath = ""
+	holder.Store(cfg)
+	called := false
+	prev := announceLine
+	announceLine = func(*TomlConfig, *Vault, bool) (string, error) {
+		called = true
+
+		return "", nil
+	}
+	t.Cleanup(func() { announceLine = prev })
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "sleep")) {
+		t.Fatal("sleep was ignored")
+	}
+	if holder.Load().Asleep || called {
+		t.Fatal(holder.Load().Asleep, called)
 	}
 }

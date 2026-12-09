@@ -133,68 +133,78 @@ func ChatGPTHandler(
 ) {
 	attn := newAttention()
 	irc.Handlers.AddBg(girc.PRIVMSG, func(client *girc.Client, event girc.Event) {
-		appConfig := holder.Load()
-		if quietGame(appConfig, event) {
-			return
-		}
-		if redactOperatorMsg(appConfig, event) {
-			dispatchAdmin(holder, vault, client, event)
-
-			return
-		}
-		traceIncoming(appConfig, event)
-		place := logPlace(event)
-		if vault != nil && event.Source != nil {
-			if err := noteSpoken(vault, place, event.Source.Name, event.Last(), time.Now()); err != nil {
-				errorf("%v", err)
-			}
-		}
-		if dispatchAdmin(holder, vault, client, event) {
-			return
-		}
-		_, ok := chatTurn(appConfig, client, event)
-		if !ok {
-			traceDecision(appConfig, event, false)
-			if (appConfig == nil || !appConfig.Verbose) && isPrivateQuery(event) && event.Source != nil {
-				infof("ignored dm from %s host %q account %q", event.Source.Name, hostmask(event), accountFromEvent(event))
-			}
-
-			return
-		}
-		speaker := ""
-		if event.Source != nil {
-			speaker = event.Source.Name
-		}
-		nick := ""
-		if appConfig != nil {
-			nick = appConfig.IrcNick
-		}
-		effect := attn.offer(place, speaker, nick, event.Last(), isPrivateQuery(event))
-		if effect.idle() {
-			debugf("idle")
-
-			return
-		}
-		if len(effect.burst) > 0 {
-			infof("attention nick=%s lines=%d", speaker, len(effect.burst))
-			speak(holder, vault, client, event, place, burstQuestion(effect.burst))
-		}
-		if effect.immediate != "" {
-			infof("attention nick=%s lines=1", speaker)
-			speak(holder, vault, client, event, place, effect.immediate)
-		}
+		handlePrivmsg(holder, vault, client, attn, event)
 	})
+}
+
+func handlePrivmsg(holder *atomicConfig, vault *Vault, client *girc.Client, attn *attention, event girc.Event) {
+	appConfig := holder.Load()
+	if quietGame(appConfig, event) {
+		return
+	}
+	if ignoreWhileAsleep(holder, vault, client, event) {
+		return
+	}
+	if redactOperatorMsg(appConfig, event) {
+		dispatchAdmin(holder, vault, client, event)
+
+		return
+	}
+	traceIncoming(appConfig, event)
+	if asleepNow(holder) {
+		return
+	}
+	place := logPlace(event)
+	if vault != nil && event.Source != nil {
+		if err := noteSpoken(vault, place, event.Source.Name, event.Last(), time.Now()); err != nil {
+			errorf("%v", err)
+		}
+	}
+	if dispatchAdmin(holder, vault, client, event) {
+		return
+	}
+	_, ok := chatTurn(appConfig, client, event)
+	if !ok {
+		traceDecision(appConfig, event, false)
+		if (appConfig == nil || !appConfig.Verbose) && isPrivateQuery(event) && event.Source != nil {
+			infof("ignored dm from %s host %q account %q", event.Source.Name, hostmask(event), accountFromEvent(event))
+		}
+
+		return
+	}
+	speaker := ""
+	if event.Source != nil {
+		speaker = event.Source.Name
+	}
+	nick := ""
+	if appConfig != nil {
+		nick = appConfig.IrcNick
+	}
+	effect := attn.offer(place, speaker, nick, event.Last(), isPrivateQuery(event))
+	if effect.idle() {
+		debugf("idle")
+
+		return
+	}
+	if len(effect.burst) > 0 {
+		infof("attention nick=%s lines=%d", speaker, len(effect.burst))
+		speak(holder, vault, client, event, place, burstQuestion(effect.burst))
+	}
+	if effect.immediate != "" {
+		infof("attention nick=%s lines=1", speaker)
+		speak(holder, vault, client, event, place, effect.immediate)
+	}
 }
 
 func speak(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.Event, place, prompt string) {
 	appConfig := holder.Load()
-	if appConfig == nil || strings.TrimSpace(prompt) == "" {
+	if appConfig == nil || appConfig.Asleep || strings.TrimSpace(prompt) == "" {
 		return
 	}
 	if vault == nil {
 		memory := []openai.ChatCompletionMessage{}
 		result := ChatGPTRequestProcessor(appConfig, client, event, &memory, prompt, appConfig.SystemPrompt)
-		if strings.TrimSpace(result) == "" {
+		if asleepNow(holder) || strings.TrimSpace(result) == "" {
 			return
 		}
 		traceIRCOut(appConfig, result)
@@ -213,6 +223,9 @@ func speak(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.E
 	}
 	system := replyPrompt(vault.Root(), appConfig.SystemPrompt)
 	result, err := lunaChat(context.Background(), appConfig, system, packed, 1024, false, appConfig.Verbose)
+	if asleepNow(holder) {
+		return
+	}
 	if err != nil {
 		errorf("%v", err)
 		traceIRCOut(appConfig, "I could not ask Luna.")
@@ -220,7 +233,7 @@ func speak(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.E
 
 		return
 	}
-	if strings.TrimSpace(result) == "" {
+	if strings.TrimSpace(result) == "" || asleepNow(holder) {
 		return
 	}
 	traceIRCOut(appConfig, result)

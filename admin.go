@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,7 +75,12 @@ func commandWord(field string) (string, bool) {
 	return strings.ToLower(word), explicit
 }
 
-const helpReply = "commands: join, part, channels, help, shutdown, msg"
+const helpReply = "commands: join, part, channels, help, shutdown, sleep, wake, msg"
+
+const (
+	sleepLinePrompt = "Say you are going to sleep. One or two sentences. Do not mention an order, a file, or who asked."
+	wakeLinePrompt  = "Say good morning. One or two sentences. Do not mention an order, a file, or who asked."
+)
 
 var exitProcess = os.Exit
 
@@ -86,6 +94,10 @@ func adminBranch(effect adminEffect) string {
 		return "admin help"
 	case "shutdown":
 		return "admin shutdown"
+	case "sleep":
+		return "admin sleep"
+	case "wake":
+		return "admin wake"
 	case "msg":
 		return "admin msg=" + effect.asked
 	case "rejected":
@@ -113,7 +125,7 @@ func adminCommand(names []string, line string) ([]string, adminEffect, bool) {
 		}
 
 		return next, adminEffect{reply: formatChannels(next), verb: "channels"}, true
-	case "help", "shutdown":
+	case "help", "shutdown", "sleep", "wake":
 		if len(fields) != 1 {
 			if explicit {
 				return next, adminEffect{reply: "rejected", verb: "rejected"}, true
@@ -122,8 +134,13 @@ func adminCommand(names []string, line string) ([]string, adminEffect, bool) {
 			return next, adminEffect{}, false
 		}
 		reply := helpReply
-		if word == "shutdown" {
+		switch word {
+		case "shutdown":
 			reply = "shutting down"
+		case "sleep":
+			reply = "sleeping"
+		case "wake":
+			reply = "awake"
 		}
 
 		return next, adminEffect{reply: reply, verb: word}, true
@@ -310,10 +327,16 @@ func dispatchAdmin(holder *atomicConfig, vault *Vault, client *girc.Client, even
 	if !dmReplyAllowed(cfg, event) {
 		return false
 	}
+	if cfg.Asleep && !isOperatorWake(cfg, event) {
+		return true
+	}
 	line := commandLine(cfg, event)
 	next, effect, handled := adminCommand(channelNames(cfg), line)
 	if !handled {
 		return false
+	}
+	if effect.verb == "sleep" || effect.verb == "wake" {
+		return finishSleep(holder, vault, client, event, effect)
 	}
 	if effect.verb == "rejected" || effect.verb == "help" || effect.verb == "shutdown" || effect.verb == "msg" {
 		infof("%s", adminBranch(effect))
@@ -357,6 +380,238 @@ func dispatchAdmin(holder *atomicConfig, vault *Vault, client *girc.Client, even
 	replyAdmin(client, event, effect.reply)
 
 	return true
+}
+
+type sleepState struct {
+	Asleep bool `json:"asleep"`
+}
+
+func sleepFile(root string) string {
+	return filepath.Join(root, "sleep.json")
+}
+
+func loadSleep(root string) (bool, error) {
+	if root == "" {
+		return false, nil
+	}
+	data, err := os.ReadFile(sleepFile(root))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+
+		return true, err
+	}
+	var saved sleepState
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return true, err
+	}
+
+	return saved.Asleep, nil
+}
+
+func saveSleep(root string, asleep bool) error {
+	if root == "" {
+		return errors.New("sleep state has no vault")
+	}
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(sleepState{Asleep: asleep})
+	if err != nil {
+		return err
+	}
+	payload = append(payload, '\n')
+	path := sleepFile(root)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, payload, 0o640); err != nil {
+		return err
+	}
+
+	return os.Rename(tmp, path)
+}
+
+func applySavedSleep(cfg *TomlConfig) error {
+	if cfg == nil || cfg.VaultPath == "" {
+		return nil
+	}
+	asleep, err := loadSleep(cfg.VaultPath)
+	cfg.Asleep = asleep
+
+	return err
+}
+
+func (a *atomicConfig) commitSleep(root string, asleep bool) error {
+	if a == nil {
+		return errors.New("sleep state has no config")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := saveSleep(root, asleep); err != nil {
+		return err
+	}
+	if a.cfg != nil {
+		next := *a.cfg
+		next.Asleep = asleep
+		a.cfg = &next
+	}
+
+	return nil
+}
+
+func operatorVerb(cfg *TomlConfig, event girc.Event) (string, bool) {
+	if !dmReplyAllowed(cfg, event) {
+		return "", false
+	}
+	fields := strings.Fields(commandLine(cfg, event))
+	if len(fields) != 1 {
+		return "", false
+	}
+	word, _ := commandWord(fields[0])
+	if word == "" {
+		return "", false
+	}
+
+	return word, true
+}
+
+func asleepNow(holder *atomicConfig) bool {
+	if holder == nil {
+		return false
+	}
+	cfg := holder.Load()
+
+	return cfg != nil && cfg.Asleep
+}
+
+func isOperatorWake(cfg *TomlConfig, event girc.Event) bool {
+	word, ok := operatorVerb(cfg, event)
+
+	return ok && word == "wake"
+}
+
+func ignoreWhileAsleep(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.Event) bool {
+	if holder == nil {
+		return false
+	}
+	cfg := holder.Load()
+	if cfg == nil || !cfg.Asleep {
+		return false
+	}
+	if isOperatorWake(cfg, event) {
+		dispatchAdmin(holder, vault, client, event)
+
+		return true
+	}
+	nick := ""
+	if event.Source != nil {
+		nick = event.Source.Name
+	}
+	infof("asleep ignored nick=%s", nick)
+
+	return true
+}
+
+func finishSleep(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.Event, effect adminEffect) bool {
+	cfg := holder.Load()
+	root := ""
+	if vault != nil {
+		root = vault.Root()
+	} else if cfg != nil {
+		root = cfg.VaultPath
+	}
+	if root == "" {
+		infof("admin rejected")
+		replyAdmin(client, event, "rejected")
+
+		return true
+	}
+	asleep := effect.verb == "sleep"
+	if err := holder.commitSleep(root, asleep); err != nil {
+		errorf("%v", err)
+		infof("admin rejected")
+		replyAdmin(client, event, "rejected")
+
+		return true
+	}
+	infof("%s", adminBranch(effect))
+	replyAdmin(client, event, effect.reply)
+	if err := announceTransition(holder, vault, client, asleep); err != nil {
+		errorf("%v", err)
+		replyAdmin(client, event, "announcement failed")
+	}
+
+	return true
+}
+
+func announceChannels(cfg *TomlConfig) []string {
+	var out []string
+	for _, name := range channelNames(cfg) {
+		if gameChannel(cfg, name) || strings.EqualFold(name, "#idlerpg") {
+			continue
+		}
+		out = append(out, name)
+	}
+
+	return out
+}
+
+var announceLine = announceWithLuna
+
+func announceWithLuna(cfg *TomlConfig, vault *Vault, asleep bool) (string, error) {
+	if cfg == nil {
+		return "", errors.New("no config")
+	}
+	root := cfg.VaultPath
+	if vault != nil && vault.Root() != "" {
+		root = vault.Root()
+	}
+	user := wakeLinePrompt
+	if asleep {
+		user = sleepLinePrompt
+	}
+
+	return lunaChat(context.Background(), cfg, replyPrompt(root, cfg.SystemPrompt), user, 128, false, cfg.Verbose)
+}
+
+var sendChannelLine = func(client *girc.Client, channel, text string) {
+	if client == nil || !client.IsConnected() {
+		return
+	}
+	client.Cmd.Message(channel, text)
+}
+
+func deliverAnnouncement(client *girc.Client, vault *Vault, cfg *TomlConfig, text string) {
+	lines := sanitizeIRCReply(text)
+	if len(lines) == 0 || cfg == nil {
+		return
+	}
+	body := strings.Join(lines, " ")
+	for _, name := range announceChannels(cfg) {
+		for _, line := range lines {
+			sendChannelLine(client, name, line)
+		}
+		if err := noteSpoken(vault, name, cfg.IrcNick, body, time.Now()); err != nil {
+			errorf("%v", err)
+		}
+	}
+}
+
+func announceTransition(holder *atomicConfig, vault *Vault, client *girc.Client, asleep bool) error {
+	if holder == nil {
+		return errors.New("no config")
+	}
+	cfg := holder.Load()
+	text, err := announceLine(cfg, vault, asleep)
+	if err != nil {
+		return err
+	}
+	if len(sanitizeIRCReply(text)) == 0 {
+		return fmt.Errorf("empty announcement")
+	}
+	deliverAnnouncement(client, vault, cfg, text)
+
+	return nil
 }
 
 func finishShutdown(client *girc.Client, vault *Vault) {

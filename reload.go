@@ -152,7 +152,9 @@ func reloadIRC(path string, holder *atomicConfig, irc *girc.Client) error {
 	}
 	setVerboseLogging(merged.Verbose)
 	join, part := channelDiff(prev, merged)
-	holder.Store(merged)
+	if err := holder.storeFresh(merged); err != nil {
+		errorf("sleep: %v", err)
+	}
 	if irc == nil || !irc.IsConnected() {
 		return nil
 	}
@@ -181,6 +183,21 @@ func (a *atomicConfig) Load() *TomlConfig {
 
 func (a *atomicConfig) Store(cfg *TomlConfig) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if cfg != nil && a.cfg != nil && cfg != a.cfg {
+		cfg.Asleep = a.cfg.Asleep
+	}
 	a.cfg = cfg
-	a.mu.Unlock()
+}
+
+func (a *atomicConfig) storeFresh(cfg *TomlConfig) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var err error
+	if cfg != nil {
+		err = applySavedSleep(cfg)
+	}
+	a.cfg = cfg
+
+	return err
 }
