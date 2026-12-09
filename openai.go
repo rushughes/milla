@@ -163,6 +163,15 @@ func handlePrivmsg(holder *atomicConfig, vault *Vault, client *girc.Client, attn
 	if dispatchAdmin(holder, vault, client, event) {
 		return
 	}
+	speaker := ""
+	if event.Source != nil {
+		speaker = event.Source.Name
+	}
+	if nickIgnored(holder.Load(), speaker) {
+		infof("ignore nick=%s", speaker)
+
+		return
+	}
 	_, ok := chatTurn(appConfig, client, event)
 	if !ok {
 		traceDecision(appConfig, event, false)
@@ -171,10 +180,6 @@ func handlePrivmsg(holder *atomicConfig, vault *Vault, client *girc.Client, attn
 		}
 
 		return
-	}
-	speaker := ""
-	if event.Source != nil {
-		speaker = event.Source.Name
 	}
 	nick := ""
 	if appConfig != nil {

@@ -75,7 +75,7 @@ func commandWord(field string) (string, bool) {
 	return strings.ToLower(word), explicit
 }
 
-const helpReply = "commands: join, part, channels, help, shutdown, sleep, wake, msg"
+const helpReply = "commands: join, part, channels, help, shutdown, sleep, wake, ignore, unignore, status, msg"
 
 const (
 	sleepLinePrompt = "Say you are going to sleep. One or two sentences. Do not mention an order, a file, or who asked."
@@ -98,6 +98,12 @@ func adminBranch(effect adminEffect) string {
 		return "admin sleep"
 	case "wake":
 		return "admin wake"
+	case "status":
+		return "admin status"
+	case "ignore":
+		return "admin ignore=" + effect.asked
+	case "unignore":
+		return "admin unignore=" + effect.asked
 	case "msg":
 		return "admin msg=" + effect.asked
 	case "rejected":
@@ -327,13 +333,18 @@ func dispatchAdmin(holder *atomicConfig, vault *Vault, client *girc.Client, even
 	if !dmReplyAllowed(cfg, event) {
 		return false
 	}
-	if cfg.Asleep && !isOperatorWake(cfg, event) {
+	if cfg.Asleep && !operatorAsleepCommand(cfg, event) {
 		return true
 	}
 	line := commandLine(cfg, event)
 	next, effect, handled := adminCommand(channelNames(cfg), line)
 	if !handled {
-		return false
+		ignored, ignoreEffect, ignoreHandled := ignoreCommand(cfg.Ignored, cfg.IrcNick, cfg.Asleep, line)
+		if !ignoreHandled {
+			return false
+		}
+
+		return finishIgnore(holder, vault, client, event, ignored, ignoreEffect)
 	}
 	if effect.verb == "sleep" || effect.verb == "wake" {
 		return finishSleep(holder, vault, client, event, effect)
@@ -484,10 +495,21 @@ func asleepNow(holder *atomicConfig) bool {
 	return cfg != nil && cfg.Asleep
 }
 
-func isOperatorWake(cfg *TomlConfig, event girc.Event) bool {
-	word, ok := operatorVerb(cfg, event)
-
-	return ok && word == "wake"
+func operatorAsleepCommand(cfg *TomlConfig, event girc.Event) bool {
+	if !dmReplyAllowed(cfg, event) {
+		return false
+	}
+	fields := strings.Fields(commandLine(cfg, event))
+	if len(fields) == 0 {
+		return false
+	}
+	word, _ := commandWord(fields[0])
+	switch word {
+	case "wake", "status", "ignore", "unignore":
+		return true
+	default:
+		return false
+	}
 }
 
 func ignoreWhileAsleep(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.Event) bool {
@@ -498,7 +520,7 @@ func ignoreWhileAsleep(holder *atomicConfig, vault *Vault, client *girc.Client, 
 	if cfg == nil || !cfg.Asleep {
 		return false
 	}
-	if isOperatorWake(cfg, event) {
+	if operatorAsleepCommand(cfg, event) {
 		dispatchAdmin(holder, vault, client, event)
 
 		return true
@@ -612,6 +634,232 @@ func announceTransition(holder *atomicConfig, vault *Vault, client *girc.Client,
 	deliverAnnouncement(client, vault, cfg, text)
 
 	return nil
+}
+
+func formatIgnore(names []string) string {
+	if len(names) == 0 {
+		return "ignore:"
+	}
+
+	return "ignore: " + strings.Join(names, " ")
+}
+
+func validIgnoreNick(name, bot string) bool {
+	if name == "" || len(name) > 32 {
+		return false
+	}
+	switch name[0] {
+	case '#', '&', '+', '!':
+		return false
+	}
+	if bot != "" && strings.EqualFold(name, bot) {
+		return false
+	}
+	for _, r := range name {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(",:\x01", r) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func ignoreIndex(names []string, nick string) int {
+	for i, name := range names {
+		if strings.EqualFold(name, nick) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+func nickIgnored(cfg *TomlConfig, nick string) bool {
+	nick = strings.TrimSpace(nick)
+	if cfg == nil || nick == "" {
+		return false
+	}
+
+	return ignoreIndex(cfg.Ignored, nick) >= 0
+}
+
+func statusReply(asleep bool, names []string) string {
+	state := "awake"
+	if asleep {
+		state = "asleep"
+	}
+
+	return state + "\n" + formatIgnore(names)
+}
+
+func ignoreCommand(ignored []string, botNick string, asleep bool, line string) ([]string, adminEffect, bool) {
+	next := append([]string(nil), ignored...)
+	fields := strings.Fields(strings.TrimSpace(line))
+	if len(fields) == 0 {
+		return next, adminEffect{}, false
+	}
+	word, explicit := commandWord(fields[0])
+	switch word {
+	case "status":
+		if len(fields) != 1 {
+			if explicit {
+				return next, adminEffect{reply: "rejected", verb: "rejected"}, true
+			}
+
+			return next, adminEffect{}, false
+		}
+
+		return next, adminEffect{reply: statusReply(asleep, next), verb: "status"}, true
+	case "ignore", "unignore":
+		if len(fields) != 2 {
+			if explicit {
+				return next, adminEffect{reply: "rejected", verb: "rejected"}, true
+			}
+
+			return next, adminEffect{}, false
+		}
+		nick := fields[1]
+		if !validIgnoreNick(nick, botNick) {
+			return next, adminEffect{reply: "rejected", verb: "rejected"}, true
+		}
+		index := ignoreIndex(next, nick)
+		if word == "ignore" {
+			if index < 0 {
+				next = append(next, nick)
+			}
+		} else if index >= 0 {
+			kept := make([]string, 0, len(next)-1)
+			kept = append(kept, next[:index]...)
+			kept = append(kept, next[index+1:]...)
+			next = kept
+		}
+
+		return next, adminEffect{reply: formatIgnore(next), verb: word, asked: nick}, true
+	default:
+		return next, adminEffect{}, false
+	}
+}
+
+type ignoreFileState struct {
+	Nicks []string `json:"nicks"`
+}
+
+func ignoreFile(root string) string {
+	return filepath.Join(root, "ignore.json")
+}
+
+func loadIgnore(root string) ([]string, error) {
+	if root == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(ignoreFile(root))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+
+		return nil, err
+	}
+	var saved ignoreFileState
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(saved.Nicks))
+	for _, name := range saved.Nicks {
+		if validIgnoreNick(name, "") {
+			names = append(names, name)
+		}
+	}
+
+	return names, nil
+}
+
+func saveIgnore(root string, names []string) error {
+	if root == "" {
+		return errors.New("ignore list has no vault")
+	}
+	if names == nil {
+		names = []string{}
+	}
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(ignoreFileState{Nicks: names})
+	if err != nil {
+		return err
+	}
+	payload = append(payload, '\n')
+	path := ignoreFile(root)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, payload, 0o640); err != nil {
+		return err
+	}
+
+	return os.Rename(tmp, path)
+}
+
+func applySavedIgnore(cfg *TomlConfig) error {
+	if cfg == nil || cfg.VaultPath == "" {
+		return nil
+	}
+	names, err := loadIgnore(cfg.VaultPath)
+	if err != nil {
+		return err
+	}
+	cfg.Ignored = names
+
+	return nil
+}
+
+func (a *atomicConfig) commitIgnore(root string, names []string) error {
+	if a == nil {
+		return errors.New("ignore list has no config")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := saveIgnore(root, names); err != nil {
+		return err
+	}
+	if a.cfg != nil {
+		next := *a.cfg
+		next.Ignored = append([]string(nil), names...)
+		a.cfg = &next
+	}
+
+	return nil
+}
+
+func finishIgnore(holder *atomicConfig, vault *Vault, client *girc.Client, event girc.Event, names []string, effect adminEffect) bool {
+	if effect.verb == "rejected" || effect.verb == "status" {
+		infof("%s", adminBranch(effect))
+		replyAdmin(client, event, effect.reply)
+
+		return true
+	}
+	cfg := holder.Load()
+	root := ""
+	if vault != nil {
+		root = vault.Root()
+	} else if cfg != nil {
+		root = cfg.VaultPath
+	}
+	if root == "" {
+		infof("admin rejected")
+		replyAdmin(client, event, "rejected")
+
+		return true
+	}
+	if err := holder.commitIgnore(root, names); err != nil {
+		errorf("%v", err)
+		infof("admin rejected")
+		replyAdmin(client, event, "rejected")
+
+		return true
+	}
+	infof("%s", adminBranch(effect))
+	replyAdmin(client, event, effect.reply)
+
+	return true
 }
 
 func finishShutdown(client *girc.Client, vault *Vault) {

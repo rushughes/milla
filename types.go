@@ -153,6 +153,7 @@ type TomlConfig struct {
 	Verbose                       bool                        `toml:"verbose"`
 	ReplyAll                      bool                        `toml:"-"`
 	Asleep                        bool                        `toml:"-"`
+	Ignored                       []string                    `toml:"-"`
 	RequireSasl                   bool                        `toml:"requireSasl"`
 	EnableSasl                    bool                        `toml:"enableSasl"`
 	SkipTLSVerify                 bool                        `toml:"skipTLSVerify"`

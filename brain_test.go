@@ -1431,7 +1431,7 @@ func TestHelpListsCommandsWithoutSaving(t *testing.T) {
 	if !handled || effect.verb != "help" {
 		t.Fatalf("handled %v %#v", handled, effect)
 	}
-	for _, word := range []string{"join", "part", "channels", "help", "shutdown", "sleep", "wake"} {
+	for _, word := range []string{"join", "part", "channels", "help", "shutdown", "sleep", "wake", "ignore", "unignore", "status"} {
 		if !strings.Contains(effect.reply, word) {
 			t.Fatalf("reply %q missing %s", effect.reply, word)
 		}
@@ -1899,5 +1899,217 @@ func TestSleepRejectsAMissingVault(t *testing.T) {
 	}
 	if holder.Load().Asleep || called {
 		t.Fatal(holder.Load().Asleep, called)
+	}
+}
+
+func TestIgnorePersistsAndUnignores(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	if dispatchAdmin(holder, nil, nil, priv("motoko", "slk", "", "ignore skynet")) {
+		t.Fatal("a stranger ignored someone")
+	}
+	if dispatchAdmin(holder, nil, nil, priv("#chill", "idimmu", "uid[1710]", "ignore skynet")) {
+		t.Fatal("a channel line ignored someone")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ignore.json")); !os.IsNotExist(err) {
+		t.Fatal("an ignored command wrote the list")
+	}
+	for _, line := range []string{"ignore skynet", "/ignore skynet", "motoko: ignore skynet"} {
+		if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", line)) {
+			t.Fatalf("%s was ignored", line)
+		}
+	}
+	names := holder.Load().Ignored
+	if len(names) != 1 || names[0] != "skynet" {
+		t.Fatal(names)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "ignore.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "{\"nicks\":[\"skynet\"]}\n" {
+		t.Fatal(string(data))
+	}
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "ignore SKYNET")) {
+		t.Fatal("a repeat ignore was ignored")
+	}
+	if names = holder.Load().Ignored; len(names) != 1 || names[0] != "skynet" {
+		t.Fatal(names)
+	}
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "unignore Skynet")) {
+		t.Fatal("unignore was ignored")
+	}
+	if names = holder.Load().Ignored; len(names) != 0 {
+		t.Fatal(names)
+	}
+	data, err = os.ReadFile(filepath.Join(dir, "ignore.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "{\"nicks\":[]}\n" {
+		t.Fatal(string(data))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "channels.json")); !os.IsNotExist(err) {
+		t.Fatal("ignore wrote the channel list")
+	}
+}
+
+func TestStatusReportsSleepAndIgnore(t *testing.T) {
+	_, awake, ok := ignoreCommand([]string{"skynet"}, "motoko", false, "status")
+	if !ok || awake.reply != "awake\nignore: skynet" || awake.verb != "status" {
+		t.Fatalf("%#v %v", awake, ok)
+	}
+	_, asleep, ok := ignoreCommand(nil, "motoko", true, "/status")
+	if !ok || asleep.reply != "asleep\nignore:" {
+		t.Fatalf("%#v %v", asleep, ok)
+	}
+	_, rejected, ok := ignoreCommand(nil, "motoko", false, "ignore motoko")
+	if !ok || rejected.reply != "rejected" || rejected.verb != "rejected" {
+		t.Fatalf("%#v %v", rejected, ok)
+	}
+	_, rejected, ok = ignoreCommand(nil, "motoko", false, "ignore #chill")
+	if !ok || rejected.reply != "rejected" {
+		t.Fatalf("%#v %v", rejected, ok)
+	}
+}
+
+func TestIgnoreWhileAsleepDoesNotWake(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	if err := saveSleep(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.storeFresh(holder.Load()); err != nil {
+		t.Fatal(err)
+	}
+	prev := announceLine
+	announceLine = func(*TomlConfig, *Vault, bool) (string, error) {
+		t.Fatal("an ignore command announced")
+
+		return "", nil
+	}
+	t.Cleanup(func() { announceLine = prev })
+	if !holder.Load().Asleep {
+		t.Fatal("she was awake")
+	}
+	handlePrivmsg(holder, nil, nil, newAttention(), priv("motoko", "idimmu", "uid[1710]", "status"))
+	if !holder.Load().Asleep {
+		t.Fatal("status woke her")
+	}
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "ignore skynet")) {
+		t.Fatal("ignore was dropped")
+	}
+	if !holder.Load().Asleep {
+		t.Fatal("ignore woke her")
+	}
+	names := holder.Load().Ignored
+	if len(names) != 1 || names[0] != "skynet" {
+		t.Fatal(names)
+	}
+	_, effect, ok := ignoreCommand(names, "motoko", true, "status")
+	if !ok || effect.reply != "asleep\nignore: skynet" {
+		t.Fatalf("%#v %v", effect, ok)
+	}
+}
+
+func TestIgnoredSpeakerIsLoggedAndDoesNotTrigger(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "ignore skynet")) {
+		t.Fatal("ignore was ignored")
+	}
+	cfg := holder.Load()
+	channel := priv("#chill", "skynet", "", "motoko what do you think")
+	dm := priv("motoko", "skynet", "", "hello")
+	if _, ok := chatTurn(cfg, nil, channel); !ok {
+		t.Fatal("the channel fixture would not have triggered")
+	}
+	if _, ok := chatTurn(cfg, nil, dm); !ok {
+		t.Fatal("the dm fixture would not have triggered")
+	}
+	vault, err := OpenVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+	handlePrivmsg(holder, vault, nil, newAttention(), channel)
+	handlePrivmsg(holder, vault, nil, newAttention(), dm)
+	day := time.Now().UTC().Format("2006-01-02")
+	channelLog, err := os.ReadFile(filepath.Join(dir, "logs", "chill", day+".md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(channelLog), "motoko what do you think") {
+		t.Fatal(string(channelLog))
+	}
+	dmLog, err := os.ReadFile(filepath.Join(dir, "logs", "dm", day+".md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dmLog), "hello") {
+		t.Fatal(string(dmLog))
+	}
+}
+
+func TestIgnoreDoesNotTakeASentence(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	if _, _, ok := ignoreCommand(nil, "motoko", false, "ignore skynet please"); ok {
+		t.Fatal("a sentence was a command")
+	}
+	if dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "ignore skynet please")) {
+		t.Fatal("a sentence was an order")
+	}
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "/ignore")) {
+		t.Fatal("an explicit ignore with no nick was ignored")
+	}
+	if holder.Load().Ignored != nil && len(holder.Load().Ignored) != 0 {
+		t.Fatal(holder.Load().Ignored)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ignore.json")); !os.IsNotExist(err) {
+		t.Fatal("a rejected ignore wrote the list")
+	}
+}
+
+func TestReloadKeepsIgnore(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte("[ircd.motoko]\nircNick = \"motoko\"\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveIgnore(dir, []string{"skynet"}); err != nil {
+		t.Fatal(err)
+	}
+	holder := operatorHolder(dir)
+	holder.Load().IRCDName = "motoko"
+	if len(holder.Load().Ignored) != 0 {
+		t.Fatal(holder.Load().Ignored)
+	}
+	if err := reloadIRC(path, holder, nil); err != nil {
+		t.Fatal(err)
+	}
+	names := holder.Load().Ignored
+	if len(names) != 1 || names[0] != "skynet" {
+		t.Fatal(names)
+	}
+}
+
+func TestCorruptIgnoreFileKeepsTheList(t *testing.T) {
+	dir := t.TempDir()
+	holder := operatorHolder(dir)
+	if !dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "ignore skynet")) {
+		t.Fatal("ignore was ignored")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ignore.json"), []byte("{"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	fresh := *holder.Load()
+	fresh.Ignored = nil
+	if err := holder.storeFresh(&fresh); err == nil {
+		t.Fatal("a corrupt file was accepted")
+	}
+	names := holder.Load().Ignored
+	if len(names) != 1 || names[0] != "skynet" {
+		t.Fatal(names)
 	}
 }

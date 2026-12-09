@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"os"
 	"strings"
@@ -186,6 +187,7 @@ func (a *atomicConfig) Store(cfg *TomlConfig) {
 	defer a.mu.Unlock()
 	if cfg != nil && a.cfg != nil && cfg != a.cfg {
 		cfg.Asleep = a.cfg.Asleep
+		cfg.Ignored = append([]string(nil), a.cfg.Ignored...)
 	}
 	a.cfg = cfg
 }
@@ -195,7 +197,12 @@ func (a *atomicConfig) storeFresh(cfg *TomlConfig) error {
 	defer a.mu.Unlock()
 	var err error
 	if cfg != nil {
-		err = applySavedSleep(cfg)
+		sleepErr := applySavedSleep(cfg)
+		ignoreErr := applySavedIgnore(cfg)
+		err = errors.Join(sleepErr, ignoreErr)
+		if ignoreErr != nil && a.cfg != nil {
+			cfg.Ignored = append([]string(nil), a.cfg.Ignored...)
+		}
 	}
 	a.cfg = cfg
 
