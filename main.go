@@ -873,6 +873,7 @@ func runIRC(appConfig TomlConfig) {
 			infof("nick %s joining %s", client.GetNick(), channel[0])
 			IrcJoin(irc, channel)
 		}
+		startSirTales(holder, vault, client)
 	})
 
 	irc.Handlers.AddBg(girc.JOIN, func(client *girc.Client, event girc.Event) {
