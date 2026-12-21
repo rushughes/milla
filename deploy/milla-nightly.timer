@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Milla vault enrich from midnight to 06:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 00:00:00 UTC
+Persistent=false
+Unit=milla-nightly.service
+
+[Install]
+WantedBy=timers.target

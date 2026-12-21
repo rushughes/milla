@@ -104,6 +104,7 @@ func mergeLive(prev, next *TomlConfig) *TomlConfig {
 	out.RequireSasl = prev.RequireSasl
 	out.EnableSasl = prev.EnableSasl
 	out.VaultPath = prev.VaultPath
+	out.ObserveListen = prev.ObserveListen
 	if out.Apikey == "" {
 		out.Apikey = prev.Apikey
 	}
@@ -188,6 +189,7 @@ func (a *atomicConfig) Store(cfg *TomlConfig) {
 	if cfg != nil && a.cfg != nil && cfg != a.cfg {
 		cfg.Asleep = a.cfg.Asleep
 		cfg.Ignored = append([]string(nil), a.cfg.Ignored...)
+		cfg.Mirror = a.cfg.Mirror
 	}
 	a.cfg = cfg
 }
@@ -199,9 +201,13 @@ func (a *atomicConfig) storeFresh(cfg *TomlConfig) error {
 	if cfg != nil {
 		sleepErr := applySavedSleep(cfg)
 		ignoreErr := applySavedIgnore(cfg)
-		err = errors.Join(sleepErr, ignoreErr)
+		mirrorErr := applySavedMirror(cfg)
+		err = errors.Join(sleepErr, ignoreErr, mirrorErr)
 		if ignoreErr != nil && a.cfg != nil {
 			cfg.Ignored = append([]string(nil), a.cfg.Ignored...)
+		}
+		if mirrorErr != nil && a.cfg != nil {
+			cfg.Mirror = a.cfg.Mirror
 		}
 	}
 	a.cfg = cfg

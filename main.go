@@ -901,6 +901,7 @@ func runIRC(appConfig TomlConfig) {
 		GeminiHandler(irc, &appConfig, &GeminiMemory)
 	case "chatgpt":
 		ChatGPTHandler(irc, holder, vault)
+		startObserve(holder, vault, irc)
 	case "openrouter":
 		for _, context := range appConfig.Context {
 			ORMemory = append(ORMemory, MemoryElement{
@@ -983,7 +984,7 @@ func goroutines() interface{} {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "ingest-weechat", "review-vault", "context-test", "apply-knowledge", "enrich-vault", "index-celebrities":
+		case "ingest-weechat", "review-vault", "context-test", "apply-knowledge", "enrich-vault", "index-celebrities", "catchup-weechat", "enrich-entities":
 			os.Exit(runOffline(os.Args[1:]))
 		}
 	}

@@ -139,6 +139,14 @@ func AddSaneDefaults(config *TomlConfig) {
 		config.VaultPath = "vault"
 	}
 
+	if config.ObserveListen == "" {
+		config.ObserveListen = "127.0.0.1:8741"
+	}
+
+	if config.OperatorNick == "" {
+		config.OperatorNick = "idimmu"
+	}
+
 	if len(config.ContextWindows) == 0 {
 		config.ContextWindows = []int{8192, 32768, 65536, 98304}
 	}

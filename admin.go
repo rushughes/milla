@@ -75,7 +75,7 @@ func commandWord(field string) (string, bool) {
 	return strings.ToLower(word), explicit
 }
 
-const helpReply = "commands: join, part, channels, help, shutdown, sleep, wake, ignore, unignore, status, msg"
+const helpReply = "commands: join, part, channels, help, shutdown, sleep, wake, ignore, unignore, status, mirror, msg"
 
 const (
 	sleepLinePrompt = "Say you are going to sleep. One or two sentences. Do not mention an order, a file, or who asked."
@@ -106,6 +106,12 @@ func adminBranch(effect adminEffect) string {
 		return "admin unignore=" + effect.asked
 	case "msg":
 		return "admin msg=" + effect.asked
+	case "mirror":
+		if effect.asked == "" {
+			return "admin mirror"
+		}
+
+		return "admin mirror=" + effect.asked
 	case "rejected":
 		return "admin rejected"
 	default:
@@ -339,6 +345,16 @@ func dispatchAdmin(holder *atomicConfig, vault *Vault, client *girc.Client, even
 	line := commandLine(cfg, event)
 	next, effect, handled := adminCommand(channelNames(cfg), line)
 	if !handled {
+		if mirrorEffect, mirrorHandled := mirrorCommand(line); mirrorHandled {
+			if mirrorEffect.verb == "rejected" {
+				infof("%s", adminBranch(mirrorEffect))
+				replyAdmin(client, event, mirrorEffect.reply)
+
+				return true
+			}
+
+			return finishMirror(holder, vault, client, event, mirrorEffect)
+		}
 		ignored, ignoreEffect, ignoreHandled := ignoreCommand(cfg.Ignored, cfg.IrcNick, cfg.Asleep, line)
 		if !ignoreHandled {
 			return false
@@ -505,7 +521,7 @@ func operatorAsleepCommand(cfg *TomlConfig, event girc.Event) bool {
 	}
 	word, _ := commandWord(fields[0])
 	switch word {
-	case "wake", "status", "ignore", "unignore":
+	case "wake", "status", "ignore", "unignore", "mirror":
 		return true
 	default:
 		return false
@@ -528,6 +544,13 @@ func ignoreWhileAsleep(holder *atomicConfig, vault *Vault, client *girc.Client, 
 	nick := ""
 	if event.Source != nil {
 		nick = event.Source.Name
+	}
+	if isPrivateQuery(event) && event.Source != nil && !redactOperatorMsg(cfg, event) {
+		place := logPlace(event)
+		if err := noteSpoken(vault, place, event.Source.Name, event.Last(), time.Now()); err != nil {
+			errorf("%v", err)
+		}
+		journalEvent(vault, cfg, event, place, event.Last(), "", "asleep")
 	}
 	infof("asleep ignored nick=%s", nick)
 

@@ -7,15 +7,33 @@ import (
 	"github.com/lrstanley/girc"
 )
 
+func dmPlace(nick string) string {
+	slug := slugNick(nick)
+	if slug == "" {
+		return "dm"
+	}
+
+	return "dm-" + slug
+}
+
 func logPlace(event girc.Event) string {
 	if len(event.Params) == 0 || event.Params[0] == "" {
 		return ""
 	}
 	if isPrivateQuery(event) {
-		return "dm"
+		nick := ""
+		if event.Source != nil {
+			nick = event.Source.Name
+		}
+
+		return dmPlace(nick)
 	}
 
 	return event.Params[0]
+}
+
+func privatePlace(place string) bool {
+	return place == "dm" || strings.HasPrefix(place, "dm-")
 }
 
 func noteSpoken(vault *Vault, target, nick, text string, when time.Time) error {

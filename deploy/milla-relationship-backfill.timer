@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Milla relationship backfill from 06:00 to 23:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+Persistent=true
+Unit=milla-relationship-backfill.service
+
+[Install]
+WantedBy=timers.target

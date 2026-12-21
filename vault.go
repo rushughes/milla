@@ -30,14 +30,15 @@ type personRec struct {
 }
 
 type Vault struct {
-	root     string
-	mu       sync.Mutex
-	people   map[string]*personRec
-	writers  map[string]*bufio.Writer
-	files    map[string]*os.File
-	rawLines map[string]int
-	total    int
-	batch    bool
+	root       string
+	mu         sync.Mutex
+	people     map[string]*personRec
+	writers    map[string]*bufio.Writer
+	files      map[string]*os.File
+	rawLines   map[string]int
+	total      int
+	batch      bool
+	censusOnly bool
 }
 
 type ingestManifest struct {
@@ -162,25 +163,27 @@ func (v *Vault) record(channel string, line weechatLine) error {
 		return err
 	}
 	key := channelSlug(channel) + "/" + day
-	w, ok := v.writers[key]
-	if !ok {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
-		if err != nil {
-			return err
-		}
-		v.files[key] = f
-		w = bufio.NewWriterSize(f, 256*1024)
-		v.writers[key] = w
-	}
 	v.rawLines[key]++
 	v.total++
 	citation := fmt.Sprintf("logs/%s/%s.md:%d", channelSlug(channel), day, v.rawLines[key])
-	if _, err := w.WriteString(line.Raw + "\n"); err != nil {
-		return err
-	}
-	if !v.batch {
-		if err := w.Flush(); err != nil {
+	if !v.censusOnly {
+		w, ok := v.writers[key]
+		if !ok {
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+			if err != nil {
+				return err
+			}
+			v.files[key] = f
+			w = bufio.NewWriterSize(f, 256*1024)
+			v.writers[key] = w
+		}
+		if _, err := w.WriteString(line.Raw + "\n"); err != nil {
 			return err
+		}
+		if !v.batch {
+			if err := w.Flush(); err != nil {
+				return err
+			}
 		}
 	}
 

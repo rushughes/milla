@@ -907,7 +907,7 @@ func TestPackReplySearchesNotesWhenNoNickIsNamed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "knowledge.jsonl"), []byte(fact), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	packed := packReply(dir, "", "who mentioned stocks", "dm", nil, time.Now().UTC(), "")
+	packed := packReply(dir, "", "who mentioned stocks", "dm-idimmu", nil, time.Now().UTC(), "")
 	if !strings.Contains(packed, "lastdictator") || !strings.Contains(packed, "stock portfolio") {
 		t.Fatal(packed)
 	}
@@ -941,14 +941,20 @@ func TestReplyReadsTheDMLog(t *testing.T) {
 	}
 	defer vault.Close()
 	day := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
-	if err := noteSpoken(vault, "dm", "idimmu", "hello in private", day); err != nil {
+	if err := noteSpoken(vault, "dm-idimmu", "idimmu", "hello in private", day); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "logs", "dm", "2026-12-07.md")); err != nil {
+	if err := noteSpoken(vault, "dm-belgarath", "belgarath", "secret probe", day); err != nil {
 		t.Fatal(err)
 	}
-	packed := packReply(dir, "", "hello in private", "dm", []string{"#milla"}, day, "")
-	if !strings.Contains(packed, "hello in private") || !strings.Contains(packed, "### dm") {
+	if _, err := os.Stat(filepath.Join(dir, "logs", "dm-idimmu", "2026-12-07.md")); err != nil {
+		t.Fatal(err)
+	}
+	packed := packReply(dir, "", "hello in private", "dm-idimmu", []string{"#milla"}, day, "")
+	if !strings.Contains(packed, "hello in private") || !strings.Contains(packed, "### dm-idimmu") {
+		t.Fatal(packed)
+	}
+	if strings.Contains(packed, "secret probe") {
 		t.Fatal(packed)
 	}
 }
@@ -1431,7 +1437,7 @@ func TestHelpListsCommandsWithoutSaving(t *testing.T) {
 	if !handled || effect.verb != "help" {
 		t.Fatalf("handled %v %#v", handled, effect)
 	}
-	for _, word := range []string{"join", "part", "channels", "help", "shutdown", "sleep", "wake", "ignore", "unignore", "status"} {
+	for _, word := range []string{"join", "part", "channels", "help", "shutdown", "sleep", "wake", "ignore", "unignore", "status", "mirror"} {
 		if !strings.Contains(effect.reply, word) {
 			t.Fatalf("reply %q missing %s", effect.reply, word)
 		}
@@ -1447,7 +1453,7 @@ func TestShutdownFlushesAndExits(t *testing.T) {
 	}
 	vault.batch = true
 	when := time.Date(2026, 12, 7, 22, 30, 0, 0, time.UTC)
-	if err := noteSpoken(vault, "dm", "idimmu", "good night", when); err != nil {
+	if err := noteSpoken(vault, "dm-idimmu", "idimmu", "good night", when); err != nil {
 		t.Fatal(err)
 	}
 	exited := 0
@@ -1471,7 +1477,7 @@ func TestShutdownFlushesAndExits(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "channels.json")); !os.IsNotExist(err) {
 		t.Fatal("shutdown wrote the channel list")
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "logs", "dm", "2026-12-07.md"))
+	data, err := os.ReadFile(filepath.Join(dir, "logs", "dm-idimmu", "2026-12-07.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1693,14 +1699,24 @@ func TestAsleepDropsIncomingWithoutANote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sawPM := false
 	for _, path := range matches {
 		body, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(body), "planted fact") || strings.Contains(string(body), "idlebot") {
+		if strings.Contains(path, string(filepath.Separator)+"chill"+string(filepath.Separator)) && strings.Contains(string(body), "planted fact") {
 			t.Fatalf("%s logged %s", path, body)
 		}
+		if strings.Contains(string(body), "idlebot") {
+			t.Fatalf("%s logged %s", path, body)
+		}
+		if strings.Contains(path, "dm-slk") && strings.Contains(string(body), "planted fact") {
+			sawPM = true
+		}
+	}
+	if !sawPM {
+		t.Fatal("an asleep PM was not recorded")
 	}
 }
 
@@ -2042,7 +2058,7 @@ func TestIgnoredSpeakerIsLoggedAndDoesNotTrigger(t *testing.T) {
 	if !strings.Contains(string(channelLog), "motoko what do you think") {
 		t.Fatal(string(channelLog))
 	}
-	dmLog, err := os.ReadFile(filepath.Join(dir, "logs", "dm", day+".md"))
+	dmLog, err := os.ReadFile(filepath.Join(dir, "logs", "dm-skynet", day+".md"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Milla nightly vault enrich
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=rus
+Group=rus
+WorkingDirectory=/home/rus/milla-enrich
+ExecStart=/home/rus/milla-enrich/nightly.sh
+TimeoutStartSec=infinity
+RuntimeMaxSec=6h

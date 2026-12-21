@@ -1,0 +1,16 @@
+[Unit]
+Description=Milla catch-up person enrich
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=rus
+Group=rus
+WorkingDirectory=/home/rus/milla-enrich
+ExecStart=/home/rus/milla-enrich/since.sh
+TimeoutStartSec=infinity
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

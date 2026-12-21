@@ -136,6 +136,8 @@ type TomlConfig struct {
 	DbBackOffMaxInterval          int                         `toml:"dbBackOffMaxInterval"`
 	VaultPath                     string                      `toml:"vaultPath"`
 	DossierPath                   string                      `toml:"dossierPath"`
+	ObserveListen                 string                      `toml:"observeListen"`
+	OperatorNick                  string                      `toml:"operatorNick"`
 	IdlerpgChannel                string                      `toml:"idlerpgChannel"`
 	IdlerpgBot                    string                      `toml:"idlerpgBot"`
 	IdlerpgUser                   string                      `toml:"idlerpgUser"`
@@ -154,6 +156,7 @@ type TomlConfig struct {
 	ReplyAll                      bool                        `toml:"-"`
 	Asleep                        bool                        `toml:"-"`
 	Ignored                       []string                    `toml:"-"`
+	Mirror                        bool                        `toml:"-"`
 	RequireSasl                   bool                        `toml:"requireSasl"`
 	EnableSasl                    bool                        `toml:"enableSasl"`
 	SkipTLSVerify                 bool                        `toml:"skipTLSVerify"`
