@@ -34,6 +34,9 @@ func runOffline(args []string) int {
 	if len(args) > 0 && args[0] == "enrich-entities" {
 		return entityCommand(args)
 	}
+	if len(args) > 0 && args[0] == "backfill-journal" {
+		return backfillJournalCommand(args)
+	}
 	if len(args) > 0 && args[0] == "index-celebrities" {
 		return celebritiesCommand(args)
 	}
@@ -214,6 +217,25 @@ func enrichCommand(args []string) int {
 		log.Print(err)
 		return 1
 	}
+
+	return 0
+}
+
+func backfillJournalCommand(args []string) int {
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	vault := fs.String("vault", "vault", "vault directory")
+	nick := fs.String("nick", "motoko", "bot nick")
+	gameBot := fs.String("game-bot", "idlebot", "IdleRPG bot nick to skip")
+	gameChannel := fs.String("game-channel", "#idlerpg", "IdleRPG channel to skip")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	added, err := backfillJournal(*vault, *nick, *gameBot, *gameChannel)
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	log.Printf("backfilled %d journal lines", added)
 
 	return 0
 }

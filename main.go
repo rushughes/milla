@@ -984,7 +984,7 @@ func goroutines() interface{} {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "ingest-weechat", "review-vault", "context-test", "apply-knowledge", "enrich-vault", "index-celebrities", "catchup-weechat", "enrich-entities":
+		case "ingest-weechat", "review-vault", "context-test", "apply-knowledge", "enrich-vault", "index-celebrities", "catchup-weechat", "enrich-entities", "backfill-journal":
 			os.Exit(runOffline(os.Args[1:]))
 		}
 	}

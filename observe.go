@@ -108,7 +108,7 @@ func observeSnapshot(holder *atomicConfig, vault *Vault, client *girc.Client) ob
 	if vault != nil {
 		root = vault.Root()
 	}
-	status.Records = readJournal(root, journalKeep)
+	status.Records = readJournal(root, 0)
 	status.Today, status.PMs, status.Replied, status.Last = journalCounts(status.Records)
 
 	return status

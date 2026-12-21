@@ -173,7 +173,9 @@ func handlePrivmsg(holder *atomicConfig, vault *Vault, client *girc.Client, attn
 	}
 	if nickIgnored(holder.Load(), speaker) {
 		infof("ignore nick=%s", speaker)
-		journalEvent(vault, appConfig, event, place, event.Last(), "", "ignored")
+		if isPrivateQuery(event) {
+			journalEvent(vault, appConfig, event, place, event.Last(), "", "ignored")
+		}
 
 		return
 	}
