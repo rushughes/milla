@@ -88,11 +88,22 @@ func observeHandler(holder *atomicConfig, vault *Vault, client *girc.Client) htt
 	return mux
 }
 
+func liveNick(client *girc.Client, fallback string) string {
+	if client == nil {
+		return fallback
+	}
+	if nick := strings.TrimSpace(client.GetNick()); nick != "" {
+		return nick
+	}
+
+	return fallback
+}
+
 func observeSnapshot(holder *atomicConfig, vault *Vault, client *girc.Client) observeStatus {
 	status := observeStatus{State: "awake"}
 	if holder != nil {
 		if cfg := holder.Load(); cfg != nil {
-			status.Nick = cfg.IrcNick
+			status.Nick = liveNick(client, cfg.IrcNick)
 			if cfg.Asleep {
 				status.State = "asleep"
 			}
@@ -100,6 +111,8 @@ func observeSnapshot(holder *atomicConfig, vault *Vault, client *girc.Client) ob
 			status.Channels = channelNames(cfg)
 			status.Ignored = append([]string(nil), cfg.Ignored...)
 		}
+	} else {
+		status.Nick = liveNick(client, "")
 	}
 	if client != nil {
 		status.Connected = client.IsConnected()
