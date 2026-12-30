@@ -1971,19 +1971,19 @@ func TestIgnorePersistsAndUnignores(t *testing.T) {
 }
 
 func TestStatusReportsSleepAndIgnore(t *testing.T) {
-	_, awake, ok := ignoreCommand([]string{"skynet"}, "motoko", false, "status")
-	if !ok || awake.reply != "awake\nignore: skynet" || awake.verb != "status" {
+	_, awake, ok := ignoreCommand([]string{"skynet"}, "motoko", "motoko", false, "status")
+	if !ok || awake.reply != "motoko is awake\nignore: skynet" || awake.verb != "status" {
 		t.Fatalf("%#v %v", awake, ok)
 	}
-	_, asleep, ok := ignoreCommand(nil, "motoko", true, "/status")
-	if !ok || asleep.reply != "asleep\nignore:" {
+	_, asleep, ok := ignoreCommand(nil, "motoko", "motoko_", true, "/status")
+	if !ok || asleep.reply != "motoko_ is asleep (configured motoko)\nignore:" {
 		t.Fatalf("%#v %v", asleep, ok)
 	}
-	_, rejected, ok := ignoreCommand(nil, "motoko", false, "ignore motoko")
+	_, rejected, ok := ignoreCommand(nil, "motoko", "motoko", false, "ignore motoko")
 	if !ok || rejected.reply != "rejected" || rejected.verb != "rejected" {
 		t.Fatalf("%#v %v", rejected, ok)
 	}
-	_, rejected, ok = ignoreCommand(nil, "motoko", false, "ignore #chill")
+	_, rejected, ok = ignoreCommand(nil, "motoko", "motoko", false, "ignore #chill")
 	if !ok || rejected.reply != "rejected" {
 		t.Fatalf("%#v %v", rejected, ok)
 	}
@@ -2022,8 +2022,8 @@ func TestIgnoreWhileAsleepDoesNotWake(t *testing.T) {
 	if len(names) != 1 || names[0] != "skynet" {
 		t.Fatal(names)
 	}
-	_, effect, ok := ignoreCommand(names, "motoko", true, "status")
-	if !ok || effect.reply != "asleep\nignore: skynet" {
+	_, effect, ok := ignoreCommand(names, "motoko", "motoko", true, "status")
+	if !ok || effect.reply != "motoko is asleep\nignore: skynet" {
 		t.Fatalf("%#v %v", effect, ok)
 	}
 }
@@ -2070,7 +2070,7 @@ func TestIgnoredSpeakerIsLoggedAndDoesNotTrigger(t *testing.T) {
 func TestIgnoreDoesNotTakeASentence(t *testing.T) {
 	dir := t.TempDir()
 	holder := operatorHolder(dir)
-	if _, _, ok := ignoreCommand(nil, "motoko", false, "ignore skynet please"); ok {
+	if _, _, ok := ignoreCommand(nil, "motoko", "motoko", false, "ignore skynet please"); ok {
 		t.Fatal("a sentence was a command")
 	}
 	if dispatchAdmin(holder, nil, nil, priv("motoko", "idimmu", "uid[1710]", "ignore skynet please")) {
