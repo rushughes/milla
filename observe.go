@@ -92,7 +92,7 @@ func observeSnapshot(holder *atomicConfig, vault *Vault, client *girc.Client) ob
 	status := observeStatus{State: "awake"}
 	if holder != nil {
 		if cfg := holder.Load(); cfg != nil {
-			status.Nick = cfg.IrcNick
+			status.Nick = liveNick(client, cfg)
 			if cfg.Asleep {
 				status.State = "asleep"
 			}

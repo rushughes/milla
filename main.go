@@ -788,6 +788,7 @@ func runIRC(appConfig TomlConfig) {
 
 	var ORMemory []MemoryElement
 
+	nicks := &nickKeeper{}
 	irc := girc.New(girc.Config{
 		Server:             appConfig.IrcServer,
 		Port:               appConfig.IrcPort,
@@ -800,11 +801,15 @@ func runIRC(appConfig TomlConfig) {
 		AllowFlood:         appConfig.AllowFlood,
 		DisableSTSFallback: appConfig.DisableSTSFallback,
 		GlobalFormat:       true,
+		HandleNickCollide: func(oldNick string) string {
+			return nextNickOnCollision(oldNick, appConfig.IrcNick)
+		},
 		TLSConfig: &tls.Config{
 			InsecureSkipVerify: appConfig.SkipTLSVerify,
 			ServerName:         appConfig.IrcServer,
 		},
 	})
+	idle := newIdleKeeper(irc, holder)
 
 	if appConfig.WebIRCGateway != "" {
 		irc.Config.WebIRC.Address = appConfig.WebIRCAddress
@@ -866,6 +871,7 @@ func runIRC(appConfig TomlConfig) {
 	}
 
 	irc.Handlers.AddBg(girc.CONNECTED, func(client *girc.Client, _ girc.Event) {
+		nicks.try(client, wantedNick(holder.Load()))
 		for _, channel := range holder.Load().IrcChannels {
 			if len(channel) == 0 || channel[0] == "" {
 				continue
@@ -877,10 +883,61 @@ func runIRC(appConfig TomlConfig) {
 	})
 
 	irc.Handlers.AddBg(girc.JOIN, func(client *girc.Client, event girc.Event) {
-		if event.Source == nil || !strings.EqualFold(event.Source.Name, client.GetNick()) || len(event.Params) == 0 {
+		if event.Source == nil || len(event.Params) == 0 {
 			return
 		}
-		scheduleIdleLogin(client, holder.Load(), event.Params[0])
+		cfg := holder.Load()
+		if strings.EqualFold(event.Source.Name, client.GetNick()) && gameChannel(cfg, event.Params[0]) {
+			idle.request("join")
+		}
+		if idleFromBot(cfg, event) && gameChannel(cfg, event.Params[0]) {
+			idle.request("idlebot join")
+		}
+	})
+
+	irc.Handlers.AddBg(girc.QUIT, func(client *girc.Client, event girc.Event) {
+		cfg := holder.Load()
+		if nickFreed(event, wantedNick(cfg)) {
+			nicks.try(client, wantedNick(cfg))
+		}
+		if idleFromBot(cfg, event) {
+			idle.noteOffline()
+		}
+	})
+
+	irc.Handlers.AddBg(girc.NICK, func(client *girc.Client, event girc.Event) {
+		cfg := holder.Load()
+		wanted := wantedNick(cfg)
+		if nickFreed(event, wanted) {
+			nicks.try(client, wanted)
+		}
+		if event.Source != nil && strings.EqualFold(event.Last(), wanted) && strings.EqualFold(client.GetNick(), wanted) {
+			nicks.stop()
+			idle.request("nick reclaim")
+		}
+	})
+
+	irc.Handlers.AddBg(girc.ERR_NICKNAMEINUSE, func(client *girc.Client, _ girc.Event) {
+		nicks.schedule(client, wantedNick(holder.Load()))
+	})
+
+	irc.Handlers.AddBg(girc.ERR_NOSUCHNICK, func(_ *girc.Client, event girc.Event) {
+		if idleMissingBot(holder.Load(), event) {
+			idle.noteOffline()
+		}
+	})
+
+	irc.Handlers.AddBg(girc.NOTICE, func(_ *girc.Client, event girc.Event) {
+		if idleFromBot(holder.Load(), event) {
+			idle.noteSuccess(event.Last())
+		}
+	})
+
+	irc.Handlers.AddBg(girc.PRIVMSG, func(_ *girc.Client, event girc.Event) {
+		cfg := holder.Load()
+		if idleFromBot(cfg, event) && gameChannel(cfg, logPlace(event)) {
+			idle.noteSuccess(event.Last())
+		}
 	})
 
 	switch appConfig.Provider {

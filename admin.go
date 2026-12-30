@@ -355,7 +355,7 @@ func dispatchAdmin(holder *atomicConfig, vault *Vault, client *girc.Client, even
 
 			return finishMirror(holder, vault, client, event, mirrorEffect)
 		}
-		ignored, ignoreEffect, ignoreHandled := ignoreCommand(cfg.Ignored, cfg.IrcNick, cfg.Asleep, line)
+		ignored, ignoreEffect, ignoreHandled := ignoreCommand(cfg.Ignored, cfg.IrcNick, liveNick(client, cfg), cfg.Asleep, line)
 		if !ignoreHandled {
 			return false
 		}
@@ -706,16 +706,19 @@ func nickIgnored(cfg *TomlConfig, nick string) bool {
 	return ignoreIndex(cfg.Ignored, nick) >= 0
 }
 
-func statusReply(asleep bool, names []string) string {
+func statusReply(asleep bool, names []string, nick string) string {
 	state := "awake"
 	if asleep {
 		state = "asleep"
+	}
+	if nick = strings.TrimSpace(nick); nick != "" {
+		state = nick + " " + state
 	}
 
 	return state + "\n" + formatIgnore(names)
 }
 
-func ignoreCommand(ignored []string, botNick string, asleep bool, line string) ([]string, adminEffect, bool) {
+func ignoreCommand(ignored []string, botNick, live string, asleep bool, line string) ([]string, adminEffect, bool) {
 	next := append([]string(nil), ignored...)
 	fields := strings.Fields(strings.TrimSpace(line))
 	if len(fields) == 0 {
@@ -732,7 +735,7 @@ func ignoreCommand(ignored []string, botNick string, asleep bool, line string) (
 			return next, adminEffect{}, false
 		}
 
-		return next, adminEffect{reply: statusReply(asleep, next), verb: "status"}, true
+		return next, adminEffect{reply: statusReply(asleep, next, live), verb: "status"}, true
 	case "ignore", "unignore":
 		if len(fields) != 2 {
 			if explicit {
